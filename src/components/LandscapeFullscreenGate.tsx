@@ -33,7 +33,7 @@ const DISCIPLINE_HINTS: Record<PlayableDisciplineId, string> = {
   'reflex-ridge':
     'Tipp: Lehne dich zum Ausweichen, springe über blaue Schranken und ducke dich unter rote Balken.',
   'river-rush':
-    'Tipp: Lehne dich zum Steuern, springe über Rampen & Felsen, ducke dich unter Brücken und breite die Arme für Pins aus!',
+    'Tipp: Lehne dich zum Steuern, springe über Rampen & Wasserfälle, ducke dich unter Brücken und breite die Arme für Pins aus!',
 };
 
 /**
@@ -95,49 +95,66 @@ export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = (
 
   if (!active) return null;
 
-  const handleTapFullscreenStart = async () => {
+  const handleTapFullscreenStart = () => {
     soundEngine.unlock();
     soundEngine.playSelect();
-    await enterLandscapeFullscreen();
-    onReady();
+    // Call enterLandscapeFullscreen synchronously in click handler
+    void enterLandscapeFullscreen().then(() => {
+      onReady();
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-gradient-to-b from-[#1aa7ec]/95 via-[#0f7cc4]/95 to-[#0a528a]/95 backdrop-blur-sm text-center">
-      <div className="max-w-md w-full space-y-4">
+    <div className="fixed inset-0 z-50 w-full h-[100dvh] overflow-hidden flex flex-col items-center justify-center p-3 sm:p-5 bg-gradient-to-b from-[#1aa7ec]/95 via-[#0f7cc4]/95 to-[#0a528a]/95 backdrop-blur-sm text-center">
+      <div className="max-w-md w-full max-h-full flex flex-col justify-center gap-2 sm:gap-3.5 min-h-0">
         {/* Carved Wood Header */}
-        <div className="adv-wood-panel rounded-2xl px-5 py-3 flex items-center justify-center gap-2">
+        <div className="adv-wood-panel shrink-0 rounded-2xl px-4 py-2 sm:py-2.5 flex items-center justify-center gap-2">
           {isRiver ? (
-            <Waves className="w-5 h-5 text-[#7ed6ff]" />
+            <Waves className="w-5 h-5 text-[#7ed6ff] shrink-0" />
           ) : (
-            <Mountain className="w-5 h-5 text-[#ffe36e]" />
+            <Mountain className="w-5 h-5 text-[#ffe36e] shrink-0" />
           )}
-          <span className="adv-title-emboss-sm text-xl uppercase text-[#fff8e6]">
+          <span className="adv-title-emboss-sm text-lg sm:text-xl uppercase text-[#fff8e6] truncate">
             {activityTitle}
           </span>
         </div>
 
-        {/* Parchment Gate Card */}
-        <div className="adv-parchment-card rounded-3xl p-6 sm:p-8 flex flex-col items-center gap-5">
+        {/* Scrapbook Parchment Gate Card */}
+        <div className="relative adv-parchment-card adv-map-lines adv-stitched rounded-2xl sm:rounded-3xl p-4 sm:p-6 flex flex-col items-center gap-2.5 sm:gap-4 -rotate-[0.4deg]">
+          <span
+            aria-hidden="true"
+            className={`adv-tape -top-2.5 left-10 -rotate-3 ${
+              isRiver ? 'adv-tape-sky' : 'adv-tape-coral'
+            }`}
+          />
+          <span
+            aria-hidden="true"
+            className="adv-pin adv-pin-gold top-2.5 right-3"
+          />
+
           {!landscape ? (
             <>
-              <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl bg-[#ffe36e]/35 border-[3px] border-[#9c642e]">
-                <Smartphone className="w-12 h-12 text-[#7a441f] animate-[spin_2.4s_ease-in-out_infinite]" />
-                <RotateCw className="w-6 h-6 text-[#fff8e6] absolute -bottom-2 -right-2 bg-[#f05a28] rounded-full p-1 border-2 border-[#522b11]" />
+              <div className="relative z-10 flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#ffe36e]/35 border-[3px] border-[#9c642e]">
+                <Smartphone className="w-9 h-9 sm:w-11 sm:h-11 text-[#7a441f] animate-[spin_2.4s_ease-in-out_infinite]" />
+                <RotateCw className="w-5 h-5 text-[#fff8e6] absolute -bottom-2 -right-2 bg-[#f05a28] rounded-full p-1 border-2 border-[#522b11]" />
               </div>
 
-              <div className="space-y-2">
-                <h2 className="font-display text-3xl text-[#3b200c] leading-tight">
+              <div className="relative z-10 space-y-1">
+                <span className="adv-stamp adv-stamp-coral">QUERFORMAT</span>
+                <h2
+                  className="font-display text-[#3b200c] leading-tight"
+                  style={{ fontSize: 'clamp(1.25rem, 4vh, 1.85rem)' }}
+                >
                   Bitte ins Querformat drehen!
                 </h2>
-                <p className="text-[#5c3618] font-bold text-sm leading-relaxed">
+                <p className="text-[#5c3618] font-bold text-xs sm:text-sm leading-snug">
                   Lege dein Smartphone oder iPad quer (16:9). Danach startet{' '}
                   <strong className="text-[#3b200c]">{activityTitle}</strong>{' '}
                   automatisch im Vollbildmodus.
                 </p>
               </div>
 
-              <div className="w-full px-4 py-3 rounded-2xl bg-[#f5e6c4] border-2 border-[#c99d62] text-xs font-bold text-[#5c3618] space-y-1">
+              <div className="relative z-10 w-full px-3 py-2 rounded-xl bg-[#f5e6c4] border-2 border-[#c99d62] text-[11px] sm:text-xs font-bold text-[#5c3618] space-y-0.5">
                 <div>{DISCIPLINE_HINTS[discipline]}</div>
                 <div className="text-[#7a441f] font-semibold">
                   Achte darauf, dass die Ausrichtungssperre deaktiviert ist.
@@ -146,66 +163,72 @@ export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = (
             </>
           ) : needsTapForFullscreen ? (
             <>
-              <div className="w-20 h-20 rounded-3xl bg-[#ffc82c]/35 border-[3px] border-[#8f4904] flex items-center justify-center shadow-md">
-                <Maximize2 className="w-10 h-10 text-[#7a441f]" />
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-extrabold uppercase tracking-widest text-[#15803d]">
-                  Querformat erkannt!
+              <div className="relative z-10 flex items-center gap-3">
+                <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-[#ffc82c]/35 border-[3px] border-[#8f4904] flex items-center justify-center shadow-md shrink-0">
+                  <Maximize2 className="w-6 h-6 sm:w-8 sm:h-8 text-[#7a441f]" />
                 </div>
-                <h2 className="font-display text-3xl text-[#3b200c]">
-                  Bereit fürs Vollbild
-                </h2>
-                <p className="text-[#5c3618] font-bold text-sm">
-                  Tippe einmal, um <strong>{activityTitle}</strong> im
-                  Vollbildmodus zu starten.
-                </p>
+                <div className="text-left">
+                  <span className="adv-stamp adv-stamp-emerald">
+                    QUERFORMAT BEREIT
+                  </span>
+                  <h2
+                    className="font-display text-[#3b200c] leading-tight mt-0.5"
+                    style={{ fontSize: 'clamp(1.15rem, 3.8vh, 1.75rem)' }}
+                  >
+                    Bereit fürs Vollbild
+                  </h2>
+                </div>
               </div>
 
-              <div className="w-full px-4 py-2.5 rounded-2xl bg-[#f5e6c4] border-2 border-[#c99d62] text-xs font-bold text-[#5c3618]">
+              <div className="relative z-10 w-full px-3 py-2 rounded-xl bg-[#f5e6c4] border-2 border-[#c99d62] text-[11px] sm:text-xs font-bold text-[#5c3618]">
                 {DISCIPLINE_HINTS[discipline]}
               </div>
 
               <button
-                onClick={() => void handleTapFullscreenStart()}
-                className={`w-full py-4 text-2xl adv-btn ${
+                type="button"
+                onClick={handleTapFullscreenStart}
+                className={`relative z-10 w-full py-2.5 sm:py-3.5 adv-btn ${
                   isRiver ? 'adv-btn-emerald' : 'adv-btn-gold'
                 }`}
+                style={{ fontSize: 'clamp(1rem, 3.2vh, 1.45rem)' }}
               >
-                <Maximize2 className="w-6 h-6" />
+                <Maximize2 className="w-5 h-5 sm:w-6 sm:h-6" />
                 <span>VOLLBILD &amp; STARTEN</span>
               </button>
             </>
           ) : (
-            <div className="space-y-3 py-4">
-              <Maximize2 className="w-10 h-10 text-[#0b6fb8] mx-auto animate-pulse" />
-              <div className="font-display text-2xl text-[#3b200c]">
+            <div className="relative z-10 space-y-2 py-3">
+              <Maximize2 className="w-9 h-9 text-[#0b6fb8] mx-auto animate-pulse" />
+              <div className="font-display text-xl sm:text-2xl text-[#3b200c]">
                 Starte {activityTitle}...
               </div>
             </div>
           )}
 
-          {onCancel && (
-            <button
-              onClick={onCancel}
-              className="adv-btn adv-btn-wood px-5 py-2 text-sm"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Zurück zur Auswahl</span>
-            </button>
-          )}
+          <div className="relative z-10 flex items-center justify-center gap-3 flex-wrap">
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="adv-btn adv-btn-wood px-4 py-1.5 text-xs sm:text-sm"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Zurück</span>
+              </button>
+            )}
+
+            {!isFullscreenActive() && landscape && needsTapForFullscreen && (
+              <button
+                type="button"
+                onClick={onReady}
+                className="text-xs font-extrabold text-[#7a441f] underline hover:text-[#3b200c] cursor-pointer"
+              >
+                Ohne Vollbild fortfahren
+              </button>
+            )}
+          </div>
         </div>
       </div>
-
-      {!isFullscreenActive() && landscape && needsTapForFullscreen && (
-        <button
-          onClick={onReady}
-          className="mt-4 text-xs font-bold text-[#fff8e6] underline hover:text-[#ffe36e] cursor-pointer"
-        >
-          Ohne Vollbild fortfahren
-        </button>
-      )}
     </div>
   );
 };

@@ -234,46 +234,67 @@ class SoundEngine {
 
   /**
    * Punchy multi-layer splash sound (plunge thump + filtered water spray + bright droplets).
+   * High-intensity waterfall landings (intensity >= 0.9) add a massive deep bass boom
+   * and frothy bubbling/dripping tail!
    */
   public playSplash(intensity = 0.8): void {
     const level = Math.max(0.2, Math.min(1.5, intensity));
-    // Layer 1: Low water plunge impact
-    this.playTone(165, 0.16 * level, 'sine', 0.14 * Math.min(1.2, level), 62);
+    const isMegaPlunge = level >= 0.9;
+
+    // Layer 1: Low water plunge impact (deep sub-boom on waterfall landings!)
+    if (isMegaPlunge) {
+      this.playTone(95, 0.36, 'sine', 0.28, 28, 0);
+      this.playTone(58, 0.42, 'triangle', 0.22, 24, 0.02);
+      this.playNoiseBurst(0.65, 'lowpass', 420, 120, 0.9, 0.26, 0.015);
+    } else {
+      this.playTone(165, 0.16 * level, 'sine', 0.15 * Math.min(1.2, level), 62);
+    }
+
     // Layer 2: Mid-band whitewater splash body
     this.playNoiseBurst(
-      0.34 + level * 0.16,
+      0.38 + level * 0.22,
       'bandpass',
-      1500,
-      460,
-      0.85,
-      0.22 * Math.min(1.25, level),
+      isMegaPlunge ? 1850 : 1500,
+      420,
+      0.8,
+      0.24 * Math.min(1.3, level),
       0.012
     );
-    // Layer 3: High sparkling spray hiss
+
+    // Layer 3: High sparkling frothy spray hiss
     this.playNoiseBurst(
-      0.24 + level * 0.14,
+      0.28 + level * 0.2,
       'highpass',
-      2800,
-      1400,
+      3100,
+      1300,
       0.7,
-      0.11 * Math.min(1.25, level),
+      0.13 * Math.min(1.3, level),
       0.018,
       0.025
     );
+
+    // Layer 4: Delicate bubbling / dripping tail on big splashes
+    if (isMegaPlunge) {
+      this.playTone(680, 0.08, 'sine', 0.055, 1180, 0.26);
+      this.playTone(920, 0.07, 'sine', 0.048, 1480, 0.36);
+      this.playTone(760, 0.09, 'sine', 0.04, 1240, 0.48);
+    }
   }
 
   /**
-   * Dramatic waterfall plunge whoosh + roaring mist cascade.
+   * Dramatic waterfall plunge: approaching low-end roar + whistling fall-wind sweep + mist surge.
    */
   public playWaterfallDrop(): void {
-    // Deep rushing air/water sweep
-    this.playNoiseBurst(0.95, 'bandpass', 1800, 320, 0.65, 0.24, 0.08);
-    // Sub rumble underneath
-    this.playNoiseBurst(1.05, 'lowpass', 380, 140, 0.9, 0.2, 0.1);
-    // Dramatic descending air-drop whistle
-    this.playTone(520, 0.45, 'sine', 0.08, 150, 0.02);
-    // Big impact splash at bottom of drop
-    this.playNoiseBurst(0.45, 'highpass', 2200, 900, 0.7, 0.14, 0.03, 0.35);
+    // Deep building waterfall roar & cavern sub-rumble
+    this.playNoiseBurst(1.35, 'lowpass', 460, 130, 0.95, 0.26, 0.12);
+    this.playNoiseBurst(1.15, 'bandpass', 2100, 340, 0.68, 0.25, 0.08);
+    // Sub-bass vertigo drop sweep
+    this.playTone(125, 0.72, 'sine', 0.18, 42, 0.04);
+    // Whistling air-drop fall wind
+    this.playTone(640, 0.62, 'sine', 0.085, 165, 0.02);
+    this.playNoiseBurst(0.75, 'bandpass', 1400, 2800, 2.2, 0.09, 0.1, 0.06);
+    // Cascading mist surge at plunge bottom
+    this.playNoiseBurst(0.55, 'highpass', 2400, 880, 0.7, 0.16, 0.03, 0.42);
   }
 
   /**

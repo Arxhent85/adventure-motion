@@ -313,6 +313,32 @@ void main() {
     skyCol += uSunColor * shafts * 0.82;
   }
 
+  // Multi-layered distant atmospheric mountain/canyon horizon ridge silhouettes (Aurelia depth)
+  if (h > -0.06 && h < 0.20) {
+    float az = atan(dir.x, -dir.z);
+    // Far hazy peak range
+    float farProfile =
+      0.062 +
+      sin(az * 3.0 + 0.6) * 0.026 +
+      sin(az * 7.0 - 1.2) * 0.014 +
+      cos(az * 13.0 + 2.4) * 0.007;
+    float farMask = smoothstep(farProfile + 0.004, farProfile - 0.004, h) * smoothstep(-0.06, 0.0, h);
+    vec3 farRidgeCol = mix(uHorizonColor, uZenithColor * 0.65 + uNadirColor * 0.35, 0.38);
+    farRidgeCol += uSunColor * pow(sunDot, 6.0) * 0.22;
+    skyCol = mix(skyCol, farRidgeCol, farMask * 0.65);
+
+    // Mid-distant canyon/alpine ridge silhouette
+    float midProfile =
+      0.036 +
+      sin(az * 4.0 + 2.1) * 0.019 +
+      cos(az * 9.0 + 0.5) * 0.011 +
+      sin(az * 17.0 - 0.8) * 0.005;
+    float midMask = smoothstep(midProfile + 0.003, midProfile - 0.003, h) * smoothstep(-0.05, 0.005, h);
+    vec3 midRidgeCol = mix(uHorizonColor * 0.82, uNadirColor * 0.72 + uZenithColor * 0.28, 0.56);
+    midRidgeCol += uSunColor * pow(sunDot, 8.0) * 0.16;
+    skyCol = mix(skyCol, midRidgeCol, midMask * 0.78);
+  }
+
   gl_FragColor = vec4(skyCol, 1.0);
 }
 `;

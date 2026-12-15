@@ -156,6 +156,8 @@ export interface HighlightPhoto {
   discipline?: PlayableDisciplineId;
 }
 
+export type WaterfallPhase = 'none' | 'approach' | 'drop' | 'splash';
+
 export interface HudSnapshot {
   discipline?: PlayableDisciplineId;
   score: number;
@@ -173,6 +175,14 @@ export interface HudSnapshot {
   hitFlash?: number;
   /** Monotonic counter incremented on every obstacle hit so HUD can trigger crisp pulse animations */
   hitNonce?: number;
+  /** Monotonic counter incremented on big water splashes / waterfall landings / close rock sprays */
+  lensSplashNonce?: number;
+  /** 0..1 strength of the latest camera-lens water splash burst */
+  lensSplashIntensity?: number;
+  /** 0..1 continuous light mist/spray probability on camera lens during rapids */
+  lensSprayRate?: number;
+  /** Optional River Rush waterfall choreography phase for HUD/audio/lens cues */
+  waterfallPhase?: WaterfallPhase;
   statusLabel?: string; // optional discipline-specific status pill (e.g. 'AIR TIME', 'STROM-BOOST')
   countdown: number; // 3, 2, 1, 0
   callouts: { id: number; text: string; color: string }[];

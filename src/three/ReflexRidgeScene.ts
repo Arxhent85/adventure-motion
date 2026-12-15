@@ -22,6 +22,7 @@ import { WaterSurface } from './WaterShader';
 import { createPbrTextureSet, type PbrTextureSet } from './ProceduralTextures';
 import { CanyonTerrain } from './TerrainBuilder';
 import { FoliageField } from './FoliageAndProps';
+import { ActionCameraRig } from './ActionCameraRig';
 import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
 import { highlightEngine } from '../photos/HighlightEngine';
@@ -74,6 +75,7 @@ export class ReflexRidgeScene implements MiniGameScene {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private actionCamera: ActionCameraRig;
   private pipeline: GraphicsPipeline;
   private sky: SkyEnvironment;
   private water: WaterSurface;
@@ -160,7 +162,6 @@ export class ReflexRidgeScene implements MiniGameScene {
   private boostTimer = 0;
   private boostVisual = 0;
   private hitFlashTimer = 0;
-  private shakeTimer = 0;
   private nextSpawnZ = -34;
   private calloutId = 1;
   private callouts: { id: number; text: string; color: string; expiresAt: number }[] = [];
@@ -227,9 +228,16 @@ export class ReflexRidgeScene implements MiniGameScene {
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(62, initW / initH, 0.15, 250);
-    this.camera.position.set(0, 2.88, 5.15);
-    this.camera.lookAt(0, 1.48, -16);
+    this.camera = new THREE.PerspectiveCamera(62, initW / initH, 0.15, 280);
+    this.actionCamera = new ActionCameraRig(this.camera, {
+      baseFov: 62,
+      boostFovDelta: 8.5,
+      followOffset: new THREE.Vector3(0, 2.88, 5.15),
+      lookOffset: new THREE.Vector3(0, 1.48, -16),
+      springStiffness: 11.0,
+      bankFactor: 0.055,
+      handheldAmp: 0.036,
+    });
 
     // Golden-Hour Canyon Sky with difficulty mood, Sun Shadows, Sun-Shafts & PMREM Reflections
     this.sky = new SkyEnvironment(this.renderer, this.scene, {
@@ -916,30 +924,21 @@ export class ReflexRidgeScene implements MiniGameScene {
       : Math.min(1.5, this.speed / 16 + this.boostVisual * 0.45);
     this.avatar.setWindSpeed(windNorm);
 
-    // Smooth dynamic FOV & post-processing boost effect (hitFlash decays inside pipeline via triggerHitFlash)
+    // Smooth post-processing boost effect (hitFlash decays inside pipeline via triggerHitFlash)
     const targetBoost = this.boostTimer > 0 ? Math.min(1, this.boostTimer / 0.6) : 0;
     this.boostVisual += (targetBoost - this.boostVisual) * Math.min(1, dt * 8);
     this.pipeline.setBoostEffect(this.boostVisual);
 
-    const targetFov = 62 + this.boostVisual * 7.5;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7);
-      this.camera.updateProjectionMatrix();
-    }
-
-    // Subtle camera follow & hit shake
-    let shakeX = 0;
-    let shakeY = 0;
-    if (this.shakeTimer > 0) {
-      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
-      shakeX = (Math.random() - 0.5) * 0.28;
-      shakeY = (Math.random() - 0.5) * 0.22;
-    }
-    this.camera.position.x += (cartX * 0.36 + shakeX - this.camera.position.x) * 0.12;
-    this.camera.position.y +=
-      (2.88 + this.jumpVisualY * 0.32 + shakeY - this.camera.position.y) * 0.12;
-    this.camera.position.z += (5.15 + this.boostVisual * 0.35 - this.camera.position.z) * 0.1;
-    this.camera.lookAt(cartX * 0.22, 1.48, -16);
+    // Action-movie camera rig (rail-rumble handheld shake, banking, FOV pump, impact kicks)
+    this.actionCamera.update(dt, {
+      targetX: cartX * 0.42,
+      targetY: 0,
+      targetZ: 0,
+      leanX: pose.leanX,
+      speedNorm: this.paused || this.countdownTimer > 0 ? 0.15 : this.speed / 16,
+      boostIntensity: this.boostVisual,
+      airborneY: this.jumpVisualY,
+    });
 
     this.pipeline.render(dt);
 
@@ -974,6 +973,8 @@ export class ReflexRidgeScene implements MiniGameScene {
     if (isJumping && !this.wasJumping) {
       soundEngine.playJump();
       this.spawnBurst(pose.leanX * 1.1, 0.25, 0.2, '#38bdf8', 10, true);
+    } else if (!isJumping && this.wasJumping) {
+      this.actionCamera.addLandingThud(0.45);
     }
     this.wasJumping = isJumping;
 
@@ -1130,8 +1131,8 @@ export class ReflexRidgeScene implements MiniGameScene {
           this.combo = 0;
           this.boostTimer = 0;
           this.hitFlashTimer = 0.48;
-          this.shakeTimer = 0.35;
           this.pipeline.triggerHitFlash(0.95);
+          this.actionCamera.addImpactKick(0.95);
           this.avatar.triggerHitReaction();
           soundEngine.playHit();
           this.spawnBurst(playerX, 1.2, 0, '#fb7185', 18, true);

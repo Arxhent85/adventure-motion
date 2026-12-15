@@ -355,3 +355,38 @@ export function createSoftGlowTexture(size = 128): THREE.CanvasTexture {
   tex.needsUpdate = true;
   return tex;
 }
+
+/**
+ * Billowy soft mist/spray puff CanvasTexture for waterfall plunge pools and rapids mist.
+ */
+export function createMistPuffTexture(size = 128): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(size);
+  ctx.clearRect(0, 0, size, size);
+
+  const puffs: [number, number, number, number][] = [
+    [0.5, 0.52, 0.42, 0.55],
+    [0.36, 0.48, 0.3, 0.42],
+    [0.64, 0.5, 0.32, 0.42],
+    [0.48, 0.36, 0.28, 0.38],
+    [0.54, 0.62, 0.26, 0.34],
+  ];
+
+  for (const [cx, cy, rad, alpha] of puffs) {
+    const px = cx * size;
+    const py = cy * size;
+    const pr = rad * size;
+    const grad = ctx.createRadialGradient(px, py, 0, px, py, pr);
+    grad.addColorStop(0.0, `rgba(244, 252, 255, ${alpha})`);
+    grad.addColorStop(0.5, `rgba(224, 246, 255, ${alpha * 0.48})`);
+    grad.addColorStop(1.0, 'rgba(224, 246, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}

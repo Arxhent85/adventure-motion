@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { createWeatherNoiseTexture } from './ProceduralTextures';
+import {
+  createMistPuffTexture,
+  createWeatherNoiseTexture,
+} from './ProceduralTextures';
 
 export type WaterVariant = 'canyon-river' | 'rapids';
 
@@ -12,6 +15,8 @@ export interface WaterSurfaceOptions {
   flowSpeed?: number;
   sunDirection?: THREE.Vector3;
 }
+
+const MAX_WATER_OBSTACLES = 12;
 
 const WATER_VERTEX_SHADER = /* glsl */ `
 #include <fog_pars_vertex>
@@ -86,6 +91,7 @@ uniform vec3 uSkyReflectColor;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uWakeOrigin; // x, z, speedNorm (0..1.5)
+uniform vec4 uObstacles[${MAX_WATER_OBSTACLES}]; // x, z, radius, active
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -93,7 +99,7 @@ varying vec3 vNormal;
 varying float vWaveHeight;
 
 void main() {
-  // Anisotropic longitudinal world-space UVs for sleek flowing whitewater streaks (no dotty blotches)
+  // Anisotropic longitudinal world-space UVs for sleek flowing whitewater streaks
   vec2 uvRip1 = vec2(vWorldPos.x * 0.11, (vWorldPos.z - uFlowOffset) * 0.055);
   vec2 uvRip2 = vec2(vWorldPos.x * 0.23 + 0.37, (vWorldPos.z - uFlowOffset * 1.32) * 0.115);
 
@@ -115,12 +121,29 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
-  // Rich crystalline sapphire-teal center -> vibrant turquoise-emerald banks
+  // Depth profile across river width (0 = deep center, 1 = shallow pebbled banks)
   float edgeDist = abs(vUv.x - 0.5) * 2.0;
-  float shallowFactor = smoothstep(0.32, 0.94, edgeDist);
+  float shallowFactor = smoothstep(0.28, 0.94, edgeDist);
 
-  vec3 waterCol = mix(uDeepColor, uMidColor, smoothstep(0.22, 0.80, ripple));
-  waterCol = mix(waterCol, uShallowColor, shallowFactor * 0.85);
+  // Visible sunlit riverbed & animated dual-layer underwater caustics
+  vec2 bedUv = vec2(vWorldPos.x * 0.18, (vWorldPos.z - uFlowOffset * 0.92) * 0.16);
+  float pebbles = texture2D(uNoiseTex, bedUv * 1.65).b;
+  vec3 bedColor = mix(vec3(0.04, 0.16, 0.22), vec3(0.16, 0.34, 0.30), pebbles * 0.65 + shallowFactor * 0.35);
+
+  vec2 caustUv1 = bedUv * 1.15 + vec2(uTime * 0.05, -uTime * 0.09) + (n1.rg - 0.5) * 0.08;
+  vec2 caustUv2 = bedUv * 1.75 + vec2(-uTime * 0.04, -uTime * 0.13) + (n2.gb - 0.5) * 0.08;
+  float c1 = texture2D(uNoiseTex, caustUv1).b;
+  float c2 = texture2D(uNoiseTex, caustUv2).b;
+  float causticWeb = pow(clamp(1.0 - abs(c1 - c2) * 3.4, 0.0, 1.0), 3.0);
+  float causticVisibility = (0.36 + shallowFactor * 0.64) * smoothstep(0.15, 0.85, max(dot(N, V), 0.0));
+  bedColor += vec3(0.32, 0.92, 0.86) * causticWeb * 0.58 * causticVisibility;
+
+  // Rich crystalline sapphire-teal center -> vibrant turquoise-emerald banks blended over riverbed
+  vec3 surfaceTint = mix(uDeepColor, uMidColor, smoothstep(0.22, 0.80, ripple));
+  surfaceTint = mix(surfaceTint, uShallowColor, shallowFactor * 0.82);
+
+  float bedBlend = clamp(0.24 + shallowFactor * 0.36, 0.0, 0.62);
+  vec3 waterCol = mix(surfaceTint, bedColor, bedBlend * (0.42 + causticWeb * 0.45));
 
   // Subsurface emerald-turquoise glow on backlit wave crests
   float crestGlow = smoothstep(0.05, 0.34, vWaveHeight + (n2.g - 0.5) * 0.18);
@@ -139,7 +162,7 @@ void main() {
   float specSparkle = pow(ndoth, 260.0) * (1.25 + s2.a * 1.55);
   waterCol += uSunColor * (specBroad + specSparkle);
 
-  // Crisp longitudinal whitewater ribbons & sharper riverbank foam (zero blurry polka-dots)
+  // Crisp longitudinal whitewater ribbons & sharper riverbank foam
   float bankEdge = edgeDist + (s1.g - 0.5) * 0.18 + (s2.a - 0.5) * 0.08;
   float bankFoam = smoothstep(0.76, 0.94, bankEdge) * (0.65 + fineLace * 0.45);
 
@@ -147,6 +170,28 @@ void main() {
   float rapidsThreshold = 0.74 - uFoamIntensity * 0.14;
   float rapidsRibbons = smoothstep(rapidsThreshold, rapidsThreshold + 0.15, streakSignal) * uFoamIntensity * 0.78;
   float foamMask = clamp(bankFoam * 0.92 + rapidsRibbons, 0.0, 1.0);
+
+  // Dynamic swirling whitewater foam rings & downstream wakes around river rocks/obstacles
+  float obstacleFoam = 0.0;
+  for (int i = 0; i < ${MAX_WATER_OBSTACLES}; i++) {
+    vec4 ob = uObstacles[i];
+    if (ob.w > 0.5) {
+      vec2 d = vWorldPos.xz - ob.xy;
+      float dist = length(d);
+      float rad = ob.z;
+      // Frothy collar hugging the rock waterline
+      float ring = smoothstep(rad + 1.05, rad * 0.68, dist) * smoothstep(rad * 0.25, rad * 0.78, dist);
+      // Swirling turbulent wake trailing downstream (+Z) behind the rock
+      float wakeTail = 0.0;
+      if (d.y > -0.2 && d.y < 6.5) {
+        float tTail = clamp(d.y / 6.5, 0.0, 1.0);
+        float halfW = rad * (0.95 + tTail * 0.55);
+        wakeTail = smoothstep(halfW, halfW * 0.15, abs(d.x)) * (1.0 - tTail) * 0.75;
+      }
+      obstacleFoam += (ring * 1.15 + wakeTail) * (0.62 + fineLace * 0.52);
+    }
+  }
+  foamMask = clamp(foamMask + obstacleFoam, 0.0, 1.0);
 
   // Unmistakable storm-run-style V-shaped raft wake & hull contact AO shadow
   float wakeSpeed = uWakeOrigin.z;
@@ -179,7 +224,7 @@ void main() {
 
   vec3 finalColor = mix(waterCol, uFoamColor, foamMask * 0.95);
 
-  gl_FragColor = vec4(finalColor, 0.97);
+  gl_FragColor = vec4(finalColor, 0.96);
 
   #include <fog_fragment>
 }
@@ -191,6 +236,7 @@ export class WaterSurface {
 
   private readonly geometry: THREE.PlaneGeometry;
   private readonly noiseTex: THREE.DataTexture;
+  private readonly obstacleUniforms: THREE.Vector4[];
   private flowSpeed: number;
   private flowOffset = 0;
   private elapsed = 0;
@@ -214,6 +260,10 @@ export class WaterSurface {
     this.geometry.rotateX(-Math.PI / 2);
 
     this.noiseTex = createWeatherNoiseTexture(128);
+    this.obstacleUniforms = Array.from(
+      { length: MAX_WATER_OBSTACLES },
+      () => new THREE.Vector4(0, 0, 1, 0)
+    );
 
     const sunDir = options.sunDirection
       ? options.sunDirection.clone().normalize()
@@ -245,6 +295,7 @@ export class WaterSurface {
         uSunDir: { value: sunDir },
         uSunColor: { value: new THREE.Color('#fff7d6') },
         uWakeOrigin: { value: new THREE.Vector3(0, 0, 0) },
+        uObstacles: { value: this.obstacleUniforms },
       },
     ]);
 
@@ -294,6 +345,24 @@ export class WaterSurface {
     wake.set(x, z, Math.max(0, Math.min(1.6, speedNorm)));
   }
 
+  /**
+   * Updates up to 12 nearby river rocks/obstacles in-place (zero allocations)
+   * so swirling whitewater foam rings and downstream wakes wrap around them.
+   */
+  public setObstaclePositions(
+    positions: readonly { x: number; z: number; radius: number }[]
+  ): void {
+    if (this.disposed) return;
+    const count = Math.min(positions.length, MAX_WATER_OBSTACLES);
+    for (let i = 0; i < count; i++) {
+      const p = positions[i];
+      this.obstacleUniforms[i].set(p.x, p.z, Math.max(0.4, p.radius), 1.0);
+    }
+    for (let i = count; i < MAX_WATER_OBSTACLES; i++) {
+      this.obstacleUniforms[i].set(0, 0, 1, 0);
+    }
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -338,6 +407,7 @@ uniform sampler2D uNoiseTex;
 uniform float uScroll;
 uniform vec3 uCoreColor;
 uniform vec3 uFoamColor;
+uniform float uOpacity;
 
 varying vec2 vUv;
 
@@ -358,14 +428,13 @@ void main() {
   float foam = clamp(smoothstep(0.36, 0.78, streak * 0.65 + froth * 0.5) + topCrest * 0.65 + bottomMist * 0.75, 0.0, 1.0);
 
   vec3 col = mix(uCoreColor, uFoamColor, foam);
-  // Subtle HDR boost on brightest foam ridges for selective bloom
   col += uFoamColor * pow(foam, 3.0) * 0.25;
 
   // Soft side edges & alpha-faded mist skirt at the bottom
   float sideFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-  float bottomFade = smoothstep(0.0, 0.22, vUv.y);
-  float topFade = smoothstep(1.0, 0.94, vUv.y);
-  float alpha = sideFade * bottomFade * topFade * (0.68 + foam * 0.28);
+  float bottomFade = smoothstep(0.0, 0.2, vUv.y);
+  float topFade = smoothstep(1.0, 0.95, vUv.y);
+  float alpha = sideFade * bottomFade * topFade * (0.68 + foam * 0.28) * uOpacity;
 
   gl_FragColor = vec4(col, alpha);
 
@@ -375,7 +444,7 @@ void main() {
 
 /**
  * Animated vertical cascading whitewater curtain with curved top lip
- * and alpha-faded mist skirt for River Rush waterfall drops.
+ * and alpha-faded mist skirt (used for side canyon falls & legacy drops).
  */
 export class WaterfallCurtain {
   public readonly mesh: THREE.Mesh;
@@ -401,6 +470,7 @@ export class WaterfallCurtain {
         uScroll: { value: 0 },
         uCoreColor: { value: new THREE.Color('#06b6d4') },
         uFoamColor: { value: new THREE.Color('#f0fdff') },
+        uOpacity: { value: 1.0 },
       },
     ]);
 
@@ -434,5 +504,304 @@ export class WaterfallCurtain {
     this.geometry.dispose();
     this.material.dispose();
     this.noiseTex.dispose();
+  }
+}
+
+export interface ParabolicWaterfallOptions {
+  width: number;
+  dropHeight: number;
+  forwardReach?: number;
+  flowSpeed?: number;
+}
+
+const PARABOLIC_CASCADE_VERTEX = /* glsl */ `
+#include <fog_pars_vertex>
+
+uniform float uTime;
+varying vec2 vUv;
+
+void main() {
+  vUv = uv;
+  vec3 pos = position;
+
+  // Dynamic billowing turbulence along the falling cascade
+  float fallT = 1.0 - uv.y;
+  pos.z += sin(uv.x * 18.0 + uTime * 4.5 - fallT * 8.0) * 0.16 * fallT;
+  pos.x += cos(uv.y * 12.0 + uTime * 3.8) * 0.08 * fallT;
+
+  vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+
+  #include <fog_vertex>
+}
+`;
+
+const RAINBOW_ARC_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const RAINBOW_ARC_FRAGMENT = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+
+vec3 spectralColor(float t) {
+  // Smooth natural rainbow spectrum (red -> orange -> yellow -> green -> cyan -> violet)
+  vec3 c1 = vec3(1.0, 0.28, 0.24);
+  vec3 c2 = vec3(1.0, 0.72, 0.18);
+  vec3 c3 = vec3(0.32, 0.95, 0.45);
+  vec3 c4 = vec3(0.22, 0.78, 1.0);
+  vec3 c5 = vec3(0.66, 0.42, 1.0);
+
+  if (t < 0.25) return mix(c1, c2, t / 0.25);
+  if (t < 0.5) return mix(c2, c3, (t - 0.25) / 0.25);
+  if (t < 0.75) return mix(c3, c4, (t - 0.5) / 0.25);
+  return mix(c4, c5, (t - 0.75) / 0.25);
+}
+
+void main() {
+  // RingGeometry maps UVs in polar-like coordinates around the arc
+  vec2 centered = vUv - 0.5;
+  float r = length(centered) * 2.0; // inner ~0.68..outer 1.0
+  float band = clamp((r - 0.72) / 0.26, 0.0, 1.0);
+  float radialFade = sin(band * 3.14159265);
+  float arcFade = smoothstep(0.0, 0.22, vUv.y - 0.45);
+  float shimmer = 0.85 + 0.15 * sin(uTime * 1.8 + vUv.x * 6.0);
+
+  vec3 col = spectralColor(band);
+  float alpha = radialFade * arcFade * 0.34 * shimmer;
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/**
+ * True 3D Parabolic Waterfall Cascade (~18m drop):
+ * - Origin (0, 0, 0) sits cleanly at the upper river's foaming cliff lip.
+ * - Curves forward in -Z (`forwardReach`) and plunges straight down (`-dropHeight`)
+ *   into the lower river basin, complete with outer spray veil, churning crest lip,
+ *   boiling plunge-pool foam ring, rising mist plumes, and a shimmering rainbow arc!
+ */
+export class ParabolicWaterfallCascade {
+  public readonly group = new THREE.Group();
+
+  private readonly noiseTex: THREE.DataTexture;
+  private readonly mistTex: THREE.CanvasTexture;
+  private readonly sharedGeos: THREE.BufferGeometry[] = [];
+  private readonly sharedMats: THREE.Material[] = [];
+  private readonly cascadeMat: THREE.ShaderMaterial;
+  private readonly veilMat: THREE.ShaderMaterial;
+  private readonly rainbowMat: THREE.ShaderMaterial;
+  private readonly mistMeshes: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
+
+  private flowSpeed: number;
+  private scroll = 0;
+  private elapsed = 0;
+  private disposed = false;
+
+  constructor(options: ParabolicWaterfallOptions) {
+    const width = options.width;
+    const dropHeight = options.dropHeight;
+    const forwardReach = options.forwardReach ?? Math.max(4.5, dropHeight * 0.34);
+    this.flowSpeed = options.flowSpeed ?? 3.1;
+
+    this.noiseTex = createWeatherNoiseTexture(128);
+    this.mistTex = createMistPuffTexture(128);
+
+    // Build true parabolic falling sheet geometry (t=0 at top lip y=0,z=0 -> t=1 at y=-dropHeight, z=-forwardReach)
+    const buildParabolicGeo = (
+      w: number,
+      reach: number,
+      height: number,
+      zBias: number,
+      yBias: number
+    ): THREE.BufferGeometry => {
+      const geo = new THREE.PlaneGeometry(w, 1, 24, 28);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const v = uv.getY(i); // 1 at top lip, 0 at plunge pool
+        const t = 1 - v; // 0 at lip, 1 at bottom
+        const y = -height * (t * t) + yBias;
+        const z = -reach * Math.pow(t, 0.72) + zBias;
+        pos.setY(i, y);
+        pos.setZ(i, z);
+      }
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+      this.sharedGeos.push(geo);
+      return geo;
+    };
+
+    const mainGeo = buildParabolicGeo(width, forwardReach, dropHeight, 0, 0);
+    const veilGeo = buildParabolicGeo(width * 1.06, forwardReach + 0.85, dropHeight, -0.45, 0.25);
+
+    this.cascadeMat = new THREE.ShaderMaterial({
+      vertexShader: PARABOLIC_CASCADE_VERTEX,
+      fragmentShader: WATERFALL_FRAGMENT_SHADER,
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uNoiseTex: { value: this.noiseTex },
+          uTime: { value: 0 },
+          uScroll: { value: 0 },
+          uCoreColor: { value: new THREE.Color('#0891b2') },
+          uFoamColor: { value: new THREE.Color('#f4fdff') },
+          uOpacity: { value: 0.95 },
+        },
+      ]),
+      fog: true,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sharedMats.push(this.cascadeMat);
+
+    this.veilMat = new THREE.ShaderMaterial({
+      vertexShader: PARABOLIC_CASCADE_VERTEX,
+      fragmentShader: WATERFALL_FRAGMENT_SHADER,
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uNoiseTex: { value: this.noiseTex },
+          uTime: { value: 0 },
+          uScroll: { value: 0 },
+          uCoreColor: { value: new THREE.Color('#67e8f9') },
+          uFoamColor: { value: new THREE.Color('#ffffff') },
+          uOpacity: { value: 0.45 },
+        },
+      ]),
+      fog: true,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sharedMats.push(this.veilMat);
+
+    const mainMesh = new THREE.Mesh(mainGeo, this.cascadeMat);
+    const veilMesh = new THREE.Mesh(veilGeo, this.veilMat);
+    this.group.add(mainMesh, veilMesh);
+
+    // Churning white foaming crest lip at y=0, z=0
+    const lipGeo = new THREE.CapsuleGeometry(0.45, width * 0.92, 6, 16);
+    lipGeo.rotateZ(Math.PI / 2);
+    this.sharedGeos.push(lipGeo);
+    const lipMat = new THREE.MeshBasicMaterial({
+      color: '#f0fdff',
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.sharedMats.push(lipMat);
+    const lipMesh = new THREE.Mesh(lipGeo, lipMat);
+    lipMesh.position.set(0, -0.05, -0.35);
+    this.group.add(lipMesh);
+
+    // Boiling plunge-pool foam ring at bottom basin (y = -dropHeight + 0.15, z = -forwardReach)
+    const poolGeo = new THREE.RingGeometry(width * 0.18, width * 0.64, 28);
+    poolGeo.rotateX(-Math.PI / 2);
+    this.sharedGeos.push(poolGeo);
+    const poolMat = new THREE.MeshBasicMaterial({
+      color: '#f4fdff',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sharedMats.push(poolMat);
+    const poolMesh = new THREE.Mesh(poolGeo, poolMat);
+    poolMesh.scale.set(1.0, 1.0, 0.55);
+    poolMesh.position.set(0, -dropHeight + 0.18, -forwardReach);
+    this.group.add(poolMesh);
+
+    // Billowing rising mist & spray clouds at the plunge basin
+    const mistGeo = new THREE.PlaneGeometry(width * 0.42, width * 0.42);
+    this.sharedGeos.push(mistGeo);
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: this.mistTex,
+      color: '#f0fdff',
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sharedMats.push(mistMat);
+
+    const mistCount = 6;
+    for (let i = 0; i < mistCount; i++) {
+      const m = new THREE.Mesh(mistGeo, mistMat);
+      const frac = mistCount > 1 ? i / (mistCount - 1) - 0.5 : 0;
+      const baseY = -dropHeight + 1.8 + (i % 3) * 1.1;
+      m.position.set(
+        frac * width * 0.85,
+        baseY,
+        -forwardReach - 0.6 + (i % 2) * 1.4
+      );
+      m.scale.setScalar(0.85 + (i % 3) * 0.25);
+      this.group.add(m);
+      this.mistMeshes.push({ mesh: m, baseY, phase: i * 1.15 });
+    }
+
+    // Shimmering translucent Rainbow Arc glowing in the sunlit waterfall mist!
+    const rainbowGeo = new THREE.RingGeometry(
+      width * 0.42,
+      width * 0.58,
+      36,
+      1,
+      0,
+      Math.PI
+    );
+    this.sharedGeos.push(rainbowGeo);
+    this.rainbowMat = new THREE.ShaderMaterial({
+      vertexShader: RAINBOW_ARC_VERTEX,
+      fragmentShader: RAINBOW_ARC_FRAGMENT,
+      uniforms: {
+        uTime: { value: 0 },
+      },
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.sharedMats.push(this.rainbowMat);
+    const rainbowMesh = new THREE.Mesh(rainbowGeo, this.rainbowMat);
+    rainbowMesh.position.set(0, -dropHeight * 0.45, -forwardReach - 2.6);
+    rainbowMesh.rotation.y = 0.08;
+    this.group.add(rainbowMesh);
+  }
+
+  public update(dt: number, flowSpeed?: number): void {
+    if (this.disposed) return;
+    if (flowSpeed !== undefined) {
+      this.flowSpeed = flowSpeed;
+    }
+    this.elapsed += dt;
+    this.scroll += dt * this.flowSpeed;
+
+    this.cascadeMat.uniforms.uTime.value = this.elapsed;
+    this.cascadeMat.uniforms.uScroll.value = this.scroll;
+    this.veilMat.uniforms.uTime.value = this.elapsed;
+    this.veilMat.uniforms.uScroll.value = this.scroll * 1.25;
+    this.rainbowMat.uniforms.uTime.value = this.elapsed;
+
+    // Gentle rising & breathing mist plumes
+    for (let i = 0; i < this.mistMeshes.length; i++) {
+      const entry = this.mistMeshes[i];
+      const wave = Math.sin(this.elapsed * 1.7 + entry.phase);
+      entry.mesh.position.y = entry.baseY + wave * 0.9;
+      entry.mesh.rotation.z = wave * 0.14;
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const geo of this.sharedGeos) geo.dispose();
+    for (const mat of this.sharedMats) mat.dispose();
+    this.sharedGeos.length = 0;
+    this.sharedMats.length = 0;
+    this.noiseTex.dispose();
+    this.mistTex.dispose();
   }
 }

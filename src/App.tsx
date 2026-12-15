@@ -44,6 +44,12 @@ function createInitialHud(discipline: PlayableDisciplineId): HudSnapshot {
     hits: 0,
     dodged: 0,
     boostActive: false,
+    hitFlash: 0,
+    hitNonce: 0,
+    lensSplashNonce: 0,
+    lensSplashIntensity: 0,
+    lensSprayRate: 0,
+    waterfallPhase: 'none',
     statusLabel: undefined,
     countdown: 3,
     callouts: [],
@@ -210,7 +216,7 @@ export const App: React.FC = () => {
   const activeDisciplineInfo = getDisciplineInfo(selectedDiscipline);
 
   return (
-    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#1aa7ec]">
+    <div className="fixed inset-0 w-full h-[100dvh] max-w-full max-h-[100dvh] overflow-hidden bg-[#1aa7ec]">
       {/* Live 3D Sunlit Expedition Basecamp + Real 3D Hero Avatar behind all menus */}
       {screen !== 'playing' && (
         <MenuBackdrop3D
