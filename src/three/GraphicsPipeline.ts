@@ -27,21 +27,28 @@ uniform float uBoost;
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec2 centered = uv - 0.5;
   float dist = length(centered) * 1.41421356;
-  float edge = smoothstep(0.35, 1.05, dist);
+  float edge = smoothstep(0.28, 1.02, dist);
+  float deepEdge = smoothstep(0.52, 1.08, dist);
 
   vec3 col = inputColor.rgb;
 
-  // Punchy red-coral edge flash + slight warm tint on obstacle hit
+  // Cinematic, unmistakable crimson damage vignette + brief warm-red screen pulse
   if (uHitFlash > 0.001) {
-    vec3 hitColor = vec3(1.0, 0.16, 0.24);
-    float hitMask = clamp(edge * 0.72 + 0.14, 0.0, 1.0) * uHitFlash;
-    col = mix(col, hitColor, hitMask * 0.58);
+    float f = clamp(uHitFlash, 0.0, 1.0);
+    vec3 crimsonEdge = vec3(0.95, 0.07, 0.14);
+    vec3 warmRedTint = vec3(1.0, 0.22, 0.2);
+
+    // Subtle full-screen warm red pulse (never opaque so sightlines stay clear)
+    col = mix(col, col * vec3(1.18, 0.72, 0.72) + warmRedTint * 0.14, f * 0.45);
+    // Strong radial crimson damage vignette around screen periphery
+    float vigMask = clamp(edge * 0.65 + deepEdge * 0.55, 0.0, 1.0) * f;
+    col = mix(col, crimsonEdge, vigMask * 0.72);
   }
 
   // Luminous cyan-gold arcade edge glow during speed boost
   if (uBoost > 0.001) {
-    vec3 boostTint = mix(vec3(0.15, 0.85, 1.0), vec3(1.0, 0.9, 0.45), smoothstep(0.2, 0.9, uv.y));
-    col += boostTint * edge * uBoost * 0.26;
+    vec3 boostTint = mix(vec3(0.14, 0.84, 1.0), vec3(1.0, 0.9, 0.48), smoothstep(0.2, 0.9, uv.y));
+    col += boostTint * deepEdge * uBoost * 0.24;
   }
 
   outputColor = vec4(col, inputColor.a);
@@ -50,7 +57,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 
 /**
  * Lightweight custom postprocessing Effect merged into the main EffectPass
- * (zero extra render passes) for arcade hit-flash and boost edge feedback.
+ * (zero extra render passes) for crisp crimson damage flash & boost edge glow.
  */
 class ArcadeOverlayEffect extends Effect {
   public readonly hitFlashUniform: THREE.Uniform<number>;
@@ -97,9 +104,11 @@ export class GraphicsPipeline {
   private readonly baseVignetteDarkness: number;
   private readonly maxDpr: number;
   private readonly chromaticOffset = new THREE.Vector2(0, 0);
+  private readonly tmpSize = new THREE.Vector2();
 
   private boostIntensity = 0;
-  private hitFlashIntensity = 0;
+  private manualHitFlash = 0;
+  private autoHitFlash = 0;
 
   // Dynamic quality scaling (ring buffer, zero per-frame allocations)
   private readonly frameTimes = new Float32Array(45);
@@ -107,7 +116,7 @@ export class GraphicsPipeline {
   private frameCount = 0;
   private perfEvalAccum = 0;
   private smoothRecoveryAccum = 0;
-  private qualityTier: 0 | 1 | 2 = 2; // 2 = full, 1 = medium, 0 = performance
+  private qualityTier: 0 | 1 | 2 = 2;
   private disposed = false;
 
   constructor(
@@ -123,17 +132,18 @@ export class GraphicsPipeline {
     const isMobile = detectMobileDevice();
     this.maxDpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2);
 
-    // Core renderer configuration for crisp PBR lighting & soft shadows
+    // Crisp PBR rendering & soft shadows
     this.renderer.setPixelRatio(this.maxDpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
 
-    this.baseBloomIntensity = options.bloomIntensity ?? 0.62;
-    this.baseVignetteDarkness = options.vignetteDarkness ?? 0.3;
+    // Refined selective bloom defaults: luminous highlights, never blown-out
+    this.baseBloomIntensity = options.bloomIntensity ?? 0.54;
+    this.baseVignetteDarkness = options.vignetteDarkness ?? 0.28;
 
-    const bloomThreshold = options.bloomThreshold ?? 0.92;
+    const bloomThreshold = options.bloomThreshold ?? 0.95;
     const enableChromatic = options.chromaticAberration !== false;
     const multisampling = options.multisampling ?? (isMobile ? 0 : 4);
 
@@ -145,8 +155,7 @@ export class GraphicsPipeline {
     let toneMappingEffect: ToneMappingEffect | null = null;
 
     try {
-      // Disable renderer-level tone mapping while EffectComposer is active
-      // so ACES Filmic is applied exactly once by ToneMappingEffect at the end.
+      // Single-pass ACES Filmic via ToneMappingEffect (prevent double tone-mapping)
       this.renderer.toneMapping = THREE.NoToneMapping;
 
       composer = new EffectComposer(this.renderer, {
@@ -160,14 +169,14 @@ export class GraphicsPipeline {
       bloomEffect = new BloomEffect({
         mipmapBlur: true,
         luminanceThreshold: bloomThreshold,
-        luminanceSmoothing: 0.28,
+        luminanceSmoothing: 0.32,
         intensity: this.baseBloomIntensity,
-        radius: 0.62,
+        radius: 0.58,
       });
 
       vignetteEffect = new VignetteEffect({
         eskil: false,
-        offset: 0.34,
+        offset: 0.36,
         darkness: this.baseVignetteDarkness,
       });
 
@@ -182,7 +191,7 @@ export class GraphicsPipeline {
         chromaticEffect = new ChromaticAberrationEffect({
           offset: this.chromaticOffset,
           radialModulation: true,
-          modulationOffset: 0.45,
+          modulationOffset: 0.42,
         });
         effects.push(chromaticEffect);
       }
@@ -215,36 +224,45 @@ export class GraphicsPipeline {
   }
 
   public setHitFlash(intensity: number): void {
-    this.hitFlashIntensity = Math.max(0, Math.min(1, intensity));
+    this.manualHitFlash = Math.max(0, Math.min(1, intensity));
+    this.applyDynamicEffects();
+  }
+
+  /**
+   * One-shot cinematic crimson damage flash that decays smoothly (~0.45s) in render(dt).
+   */
+  public triggerHitFlash(intensity = 0.9): void {
+    this.autoHitFlash = Math.max(this.autoHitFlash, Math.max(0, Math.min(1, intensity)));
     this.applyDynamicEffects();
   }
 
   private applyDynamicEffects(): void {
+    const activeHit = Math.max(this.manualHitFlash, this.autoHitFlash);
     const qualityBloomScale =
       this.qualityTier === 2 ? 1.0 : this.qualityTier === 1 ? 0.8 : 0.45;
 
     if (this.bloomEffect) {
       this.bloomEffect.intensity =
-        (this.baseBloomIntensity + this.boostIntensity * 0.42) * qualityBloomScale;
+        (this.baseBloomIntensity + this.boostIntensity * 0.36) * qualityBloomScale;
     }
 
     if (this.vignetteEffect) {
       this.vignetteEffect.darkness =
         this.baseVignetteDarkness +
-        this.boostIntensity * 0.14 +
-        this.hitFlashIntensity * 0.18;
+        this.boostIntensity * 0.12 +
+        activeHit * 0.24;
     }
 
     if (this.chromaticEffect) {
       const caAmount =
-        this.boostIntensity * 0.0026 + this.hitFlashIntensity * 0.0042;
-      this.chromaticOffset.set(caAmount, caAmount * 0.55);
+        this.boostIntensity * 0.0024 + activeHit * 0.0055;
+      this.chromaticOffset.set(caAmount, caAmount * 0.6);
       this.chromaticEffect.offset.copy(this.chromaticOffset);
     }
 
     if (this.overlayEffect) {
       this.overlayEffect.boostUniform.value = this.boostIntensity;
-      this.overlayEffect.hitFlashUniform.value = this.hitFlashIntensity;
+      this.overlayEffect.hitFlashUniform.value = activeHit;
     }
   }
 
@@ -290,8 +308,8 @@ export class GraphicsPipeline {
     this.renderer.setPixelRatio(targetDpr);
 
     if (this.composer) {
-      const size = this.renderer.getSize(new THREE.Vector2());
-      this.composer.setSize(size.x, size.y, false);
+      this.renderer.getSize(this.tmpSize);
+      this.composer.setSize(this.tmpSize.x, this.tmpSize.y, false);
     }
 
     this.applyDynamicEffects();
@@ -309,6 +327,14 @@ export class GraphicsPipeline {
 
   public render(dt = 0.016): void {
     if (this.disposed) return;
+
+    // Smooth ~0.45s exponential decay for one-shot triggerHitFlash()
+    if (this.autoHitFlash > 0.001) {
+      this.autoHitFlash *= Math.exp(-dt * 5.8);
+      if (this.autoHitFlash < 0.004) this.autoHitFlash = 0;
+      this.applyDynamicEffects();
+    }
+
     this.updatePerformanceScaling(dt);
     if (this.composer) {
       this.composer.render(dt);

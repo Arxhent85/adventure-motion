@@ -33,6 +33,15 @@ export type CameraFacing = 'user' | 'environment';
 
 export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold' | 'platinum';
 
+export type SkyTimeOfDay = 'morning' | 'golden' | 'sunset' | 'twilight';
+
+export const DIFFICULTY_SKY_MOOD: Record<TrackDifficulty, SkyTimeOfDay> = {
+  basic: 'morning',
+  intermediate: 'golden',
+  advanced: 'sunset',
+  endless: 'golden',
+};
+
 export interface LandmarkPoint {
   x: number; // 0..1 normalized (mirrored when front cam)
   y: number; // 0..1 normalized (0 = top, 1 = bottom)
@@ -82,6 +91,8 @@ export interface AvatarPreset {
   accentColor: string;
   skinColor: string;
   hairColor: string;
+  scarfColor?: string;
+  accessory?: 'goggles' | 'headband' | 'visor' | 'cap';
 }
 
 export const AVATAR_PRESETS: AvatarPreset[] = [
@@ -94,6 +105,8 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     accentColor: '#f59e0b',
     skinColor: '#f1c29b',
     hairColor: '#3b2416',
+    scarfColor: '#ef4444',
+    accessory: 'goggles',
   },
   {
     id: 'trailblazer',
@@ -104,6 +117,8 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     accentColor: '#f43f5e',
     skinColor: '#d99b6c',
     hairColor: '#1f1612',
+    scarfColor: '#fbbf24',
+    accessory: 'headband',
   },
   {
     id: 'summit',
@@ -114,6 +129,8 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     accentColor: '#38bdf8',
     skinColor: '#8d5524',
     hairColor: '#111827',
+    scarfColor: '#38bdf8',
+    accessory: 'visor',
   },
   {
     id: 'aurora',
@@ -124,6 +141,8 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     accentColor: '#bef264',
     skinColor: '#f8d5b8',
     hairColor: '#c2410c',
+    scarfColor: '#f472b6',
+    accessory: 'cap',
   },
 ];
 
@@ -150,6 +169,10 @@ export interface HudSnapshot {
   hits: number;
   dodged: number;
   boostActive: boolean;
+  /** 0..1 red screen-edge damage vignette intensity (decays smoothly after obstacle hit) */
+  hitFlash?: number;
+  /** Monotonic counter incremented on every obstacle hit so HUD can trigger crisp pulse animations */
+  hitNonce?: number;
   statusLabel?: string; // optional discipline-specific status pill (e.g. 'AIR TIME', 'STROM-BOOST')
   countdown: number; // 3, 2, 1, 0
   callouts: { id: number; text: string; color: string }[];

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  DIFFICULTY_SKY_MOOD,
   saveHighscore,
   type AvatarPreset,
   type HudSnapshot,
@@ -10,7 +11,7 @@ import {
 } from '../types/game';
 import {
   computeMedalFromThresholds,
-  type DifficultyTuning,
+  FAIR_DIFFICULTY_TUNING,
   type MiniGameScene,
   type MiniGameSceneOptions,
 } from './MiniGameScene';
@@ -18,6 +19,9 @@ import { AvatarRig } from './AvatarRig';
 import { GraphicsPipeline } from './GraphicsPipeline';
 import { SkyEnvironment } from './SkyEnvironment';
 import { WaterSurface } from './WaterShader';
+import { createPbrTextureSet, type PbrTextureSet } from './ProceduralTextures';
+import { CanyonTerrain } from './TerrainBuilder';
+import { FoliageField } from './FoliageAndProps';
 import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
 import { highlightEngine } from '../photos/HighlightEngine';
@@ -51,16 +55,8 @@ interface SparkParticle {
   isRing?: boolean;
 }
 
-interface ScrolledTransform {
-  x: number;
-  y: number;
-  z: number;
-  sx: number;
-  sy: number;
-  sz: number;
-  rx: number;
-  ry: number;
-  rz: number;
+export function computeMedal(score: number, diff: TrackDifficulty): MedalTier {
+  return computeMedalFromThresholds(score, FAIR_DIFFICULTY_TUNING[diff].medalThresholds);
 }
 
 interface SpeedlineItem {
@@ -69,41 +65,6 @@ interface SpeedlineItem {
   z: number;
   speedMul: number;
   length: number;
-}
-
-const DIFFICULTY_CONFIG: Record<TrackDifficulty, DifficultyTuning> = {
-  basic: {
-    durationSec: 60,
-    baseSpeed: 18,
-    maxSpeed: 28,
-    spawnIntervalZ: 24,
-    medalThresholds: [800, 1600, 2600, 3800],
-  },
-  intermediate: {
-    durationSec: 75,
-    baseSpeed: 22,
-    maxSpeed: 34,
-    spawnIntervalZ: 21,
-    medalThresholds: [1200, 2400, 3800, 5200],
-  },
-  advanced: {
-    durationSec: 90,
-    baseSpeed: 26,
-    maxSpeed: 40,
-    spawnIntervalZ: 18.5,
-    medalThresholds: [1600, 3200, 5000, 7000],
-  },
-  endless: {
-    durationSec: 9999,
-    baseSpeed: 21,
-    maxSpeed: 44,
-    spawnIntervalZ: 20,
-    medalThresholds: [1000, 2200, 4000, 6500],
-  },
-};
-
-export function computeMedal(score: number, diff: TrackDifficulty): MedalTier {
-  return computeMedalFromThresholds(score, DIFFICULTY_CONFIG[diff].medalThresholds);
 }
 
 export class ReflexRidgeScene implements MiniGameScene {
@@ -116,6 +77,8 @@ export class ReflexRidgeScene implements MiniGameScene {
   private pipeline: GraphicsPipeline;
   private sky: SkyEnvironment;
   private water: WaterSurface;
+  private terrain: CanyonTerrain;
+  private foliage: FoliageField;
   private avatar: AvatarRig;
   private cartGroup: THREE.Group;
 
@@ -123,25 +86,16 @@ export class ReflexRidgeScene implements MiniGameScene {
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onFinish: (result: RunResult) => void;
 
-  // Instanced scrolling canyon props (zero per-frame allocations)
+  // PBR texture sets (disposed cleanly on exit)
+  private woodTextures!: PbrTextureSet;
+  private railTextures!: PbrTextureSet;
+
+  // Instanced scrolling trestle ties & pillars (zero per-frame allocations)
   private readonly dummy = new THREE.Object3D();
   private tieInstances!: THREE.InstancedMesh;
   private tiePositions: number[] = [];
   private pillarInstances!: THREE.InstancedMesh;
   private pillarPositions: number[] = [];
-
-  private mesaInstances!: THREE.InstancedMesh;
-  private mesaData: ScrolledTransform[] = [];
-  private rockInstances!: THREE.InstancedMesh;
-  private rockData: ScrolledTransform[] = [];
-  private treeTrunkInstances!: THREE.InstancedMesh;
-  private treeCone1Instances!: THREE.InstancedMesh;
-  private treeCone2Instances!: THREE.InstancedMesh;
-  private treeData: ScrolledTransform[] = [];
-  private cactusInstances!: THREE.InstancedMesh;
-  private cactusData: ScrolledTransform[] = [];
-  private archInstances!: THREE.InstancedMesh;
-  private archData: ScrolledTransform[] = [];
 
   // Boost speedline tunnel
   private speedlineInstances!: THREE.InstancedMesh;
@@ -192,6 +146,7 @@ export class ReflexRidgeScene implements MiniGameScene {
   private combo = 0;
   private maxCombo = 0;
   private hits = 0;
+  private hitNonce = 0;
   private dodged = 0;
   private distance = 0;
   private elapsedPlay = 0;
@@ -250,7 +205,7 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.difficulty = opts.difficulty;
     this.onHudUpdate = opts.onHudUpdate;
     this.onFinish = opts.onFinish;
-    this.speed = DIFFICULTY_CONFIG[this.difficulty].baseSpeed;
+    this.speed = FAIR_DIFFICULTY_TUNING[this.difficulty].baseSpeed;
 
     highlightEngine.reset();
 
@@ -270,11 +225,13 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.camera.position.set(0, 2.75, 4.6);
     this.camera.lookAt(0, 1.35, -14);
 
-    // Golden-Hour Canyon Sky, Sun Shadows & Procedural PMREM Reflections
+    // Golden-Hour Canyon Sky with difficulty mood, Sun Shadows, Sun-Shafts & PMREM Reflections
     this.sky = new SkyEnvironment(this.renderer, this.scene, {
       theme: 'canyon-golden',
+      mood: DIFFICULTY_SKY_MOOD[this.difficulty],
       enableClouds: true,
       enablePmrem: true,
+      enableSunShafts: true,
     });
 
     // Post-processing GraphicsPipeline (Selective Bloom, Vignette, CA, ACES Filmic)
@@ -299,8 +256,25 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.water.mesh.position.set(0, -6.4, -100);
     this.scene.add(this.water.mesh);
 
-    // Build shared assets, canyon environment & speedline tunnel
+    // Build shared assets, sculpted canyon terrain, foliage/wildlife, trestle & speedline tunnel
     this.initSharedAssets();
+    this.terrain = new CanyonTerrain({
+      biome: 'canyon-mesa',
+      length: 140,
+      width: 132,
+      corridorHalfWidth: 5.6,
+      seed: 1337,
+    });
+    this.scene.add(this.terrain.group);
+
+    this.foliage = new FoliageField({
+      theme: 'canyon',
+      length: 220,
+      corridorHalfWidth: 5.6,
+      getHeightAt: (x: number, z: number) => this.terrain.getHeightAt(x, z),
+    });
+    this.scene.add(this.foliage.group);
+
     this.buildEnvironment();
     this.buildSpeedlines();
 
@@ -309,13 +283,13 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.scene.add(this.cartGroup);
 
     // Build Semi-Transparent 3D Avatar
-    this.avatar = new AvatarRig(opts.avatarPreset, 0.78);
+    this.avatar = new AvatarRig(opts.avatarPreset, 0.8);
     this.scene.add(this.avatar.group);
 
     // Pre-populate initial obstacles & pins
     for (let i = 0; i < 6; i++) {
       this.spawnWave(this.nextSpawnZ);
-      this.nextSpawnZ -= DIFFICULTY_CONFIG[this.difficulty].spawnIntervalZ;
+      this.nextSpawnZ -= FAIR_DIFFICULTY_TUNING[this.difficulty].spawnIntervalZ;
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -334,6 +308,9 @@ export class ReflexRidgeScene implements MiniGameScene {
   }
 
   private initSharedAssets(): void {
+    this.woodTextures = createPbrTextureSet('wood-plank', 2, 1);
+    this.railTextures = createPbrTextureSet('rail-metal', 1, 24);
+
     // Glowing golden Adventure Pin (bloom-friendly HDR emissive)
     this.coinGeo = this.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.11, 18));
     this.coinMat = this.trackMat(
@@ -393,23 +370,24 @@ export class ReflexRidgeScene implements MiniGameScene {
       })
     );
 
-    // Dodge wall (vivid violet with glowing neon edge trim)
-    this.dodgeWallGeo = this.trackGeo(new THREE.BoxGeometry(1.9, 2.25, 0.65));
+    // Dodge canyon barrier (dark timber/iron gate + hazard chevrons + glowing violet energy trim)
+    this.dodgeWallGeo = this.trackGeo(new THREE.BoxGeometry(1.78, 2.05, 0.36));
     this.dodgeWallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#9333ea',
-        emissive: '#7e22ce',
-        emissiveIntensity: 0.9,
-        roughness: 0.3,
-        metalness: 0.25,
+        color: '#3b2c3d',
+        map: this.woodTextures.map,
+        bumpMap: this.woodTextures.bumpMap,
+        bumpScale: 0.14,
+        roughness: 0.72,
+        metalness: 0.22,
       })
     );
-    this.dodgeTrimGeo = this.trackGeo(new THREE.BoxGeometry(1.96, 0.18, 0.7));
+    this.dodgeTrimGeo = this.trackGeo(new THREE.BoxGeometry(1.94, 0.16, 0.48));
     this.dodgeTrimMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#f0abfc',
-        emissive: '#e879f9',
-        emissiveIntensity: 1.4,
+        color: '#e879f9',
+        emissive: '#a855f7',
+        emissiveIntensity: 1.55,
         roughness: 0.2,
       })
     );
@@ -431,29 +409,6 @@ export class ReflexRidgeScene implements MiniGameScene {
   }
 
   private buildEnvironment(): void {
-    // Sunlit terracotta canyon banks flanking the gorge
-    const bankGeo = this.trackGeo(new THREE.PlaneGeometry(78, 270));
-    const bankMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#b4532a',
-        roughness: 0.9,
-        metalness: 0.04,
-      })
-    );
-    const leftBank = new THREE.Mesh(bankGeo, bankMat);
-    leftBank.rotation.x = -Math.PI / 2;
-    leftBank.rotation.z = -0.22;
-    leftBank.position.set(-42, -1.6, -100);
-    leftBank.receiveShadow = true;
-    this.scene.add(leftBank);
-
-    const rightBank = new THREE.Mesh(bankGeo, bankMat);
-    rightBank.rotation.x = -Math.PI / 2;
-    rightBank.rotation.z = 0.22;
-    rightBank.position.set(42, -1.6, -100);
-    rightBank.receiveShadow = true;
-    this.scene.add(rightBank);
-
     // Distant warm-lit canyon mountain silhouettes
     const mtnGeo = this.trackGeo(new THREE.ConeGeometry(1, 1, 7));
     const mtnMat = this.trackMat(
@@ -475,13 +430,17 @@ export class ReflexRidgeScene implements MiniGameScene {
       this.scene.add(mtn);
     }
 
-    // Polished Steel Rails (catch golden sun + PMREM sky reflections!)
+    // Polished Brushed-Steel Rails (catch golden sun + PMREM sky reflections!)
     const railGeo = this.trackGeo(new THREE.BoxGeometry(0.15, 0.16, 230));
     const railMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#e2e8f0',
+        map: this.railTextures.map,
+        bumpMap: this.railTextures.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: this.railTextures.roughnessMap,
         metalness: 0.88,
-        roughness: 0.18,
+        roughness: 0.22,
       })
     );
     const leftRail = new THREE.Mesh(railGeo, railMat);
@@ -492,11 +451,14 @@ export class ReflexRidgeScene implements MiniGameScene {
     rightRail.receiveShadow = true;
     this.scene.add(leftRail, rightRail);
 
-    // Wooden trestle guardrails
+    // Weathered timber trestle guardrails
     const guardGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.18, 230));
     const guardMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#78350f',
+        color: '#854d27',
+        map: this.woodTextures.map,
+        bumpMap: this.woodTextures.bumpMap,
+        bumpScale: 0.1,
         roughness: 0.82,
       })
     );
@@ -506,11 +468,15 @@ export class ReflexRidgeScene implements MiniGameScene {
     rightGuard.position.set(2.38, 0.65, -100);
     this.scene.add(leftGuard, rightGuard);
 
-    // Instanced wooden trestle ties (68 ties -> 1 draw call)
+    // Instanced weathered wooden trestle ties (68 ties -> 1 draw call)
     const tieGeo = this.trackGeo(new THREE.BoxGeometry(3.9, 0.18, 0.38));
     const tieMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#92400e',
+        color: '#9a5422',
+        map: this.woodTextures.map,
+        bumpMap: this.woodTextures.bumpMap,
+        bumpScale: 0.12,
+        roughnessMap: this.woodTextures.roughnessMap,
         roughness: 0.85,
       })
     );
@@ -533,7 +499,8 @@ export class ReflexRidgeScene implements MiniGameScene {
     const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 7.2, 0.28));
     const pillarMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#6b2f0e',
+        color: '#6b3617',
+        map: this.woodTextures.map,
         roughness: 0.9,
       })
     );
@@ -551,181 +518,6 @@ export class ReflexRidgeScene implements MiniGameScene {
     }
     this.pillarInstances.instanceMatrix.needsUpdate = true;
     this.scene.add(this.pillarInstances);
-
-    // Instanced Canyon Mesas (flat-top red-rock buttes with terracotta color variation)
-    const mesaGeo = this.trackGeo(new THREE.CylinderGeometry(0.68, 1.0, 1.0, 7));
-    const mesaMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#ffffff',
-        roughness: 0.9,
-        metalness: 0.05,
-      })
-    );
-    const mesaColors = [
-      new THREE.Color('#c25934'),
-      new THREE.Color('#d97736'),
-      new THREE.Color('#a34828'),
-      new THREE.Color('#cc6b3d'),
-    ];
-    const mesaCount = 26;
-    this.mesaInstances = new THREE.InstancedMesh(mesaGeo, mesaMat, mesaCount);
-    for (let i = 0; i < mesaCount; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const sx = 6.5 + (i % 4) * 3.2;
-      const sy = 10 + (i % 5) * 4.5;
-      const sz = 6.0 + (i % 3) * 2.8;
-      const item: ScrolledTransform = {
-        x: side * (22 + (i % 4) * 7.5),
-        y: sy * 0.42 - 5.5,
-        z: 10 - i * 8.6,
-        sx,
-        sy,
-        sz,
-        rx: 0,
-        ry: (i * 1.1) % Math.PI,
-        rz: 0,
-      };
-      this.mesaData.push(item);
-      this.applyTransform(this.mesaInstances, i, item);
-      this.mesaInstances.setColorAt(i, mesaColors[i % mesaColors.length]);
-    }
-    this.mesaInstances.instanceMatrix.needsUpdate = true;
-    if (this.mesaInstances.instanceColor) {
-      this.mesaInstances.instanceColor.needsUpdate = true;
-    }
-    this.scene.add(this.mesaInstances);
-
-    // Instanced Canyon Boulders
-    const rockGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.75, 0));
-    const rockMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#ffffff',
-        roughness: 0.92,
-      })
-    );
-    const rockColors = [
-      new THREE.Color('#9a5b3c'),
-      new THREE.Color('#8c5339'),
-      new THREE.Color('#b06c47'),
-    ];
-    const rockCount = 26;
-    this.rockInstances = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
-    for (let i = 0; i < rockCount; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const item: ScrolledTransform = {
-        x: side * (5.4 + (i % 4) * 2.9),
-        y: -2.4 + (i % 3) * 0.45,
-        z: 8 - i * 8.4,
-        sx: 1.1 + (i % 3) * 0.4,
-        sy: 0.8 + (i % 3) * 0.35,
-        sz: 1.2 + (i % 2) * 0.35,
-        rx: i * 0.4,
-        ry: i * 0.7,
-        rz: i * 0.2,
-      };
-      this.rockData.push(item);
-      this.applyTransform(this.rockInstances, i, item);
-      this.rockInstances.setColorAt(i, rockColors[i % rockColors.length]);
-    }
-    this.rockInstances.instanceMatrix.needsUpdate = true;
-    if (this.rockInstances.instanceColor) {
-      this.rockInstances.instanceColor.needsUpdate = true;
-    }
-    this.scene.add(this.rockInstances);
-
-    // Instanced Desert-Alpine Pines (46 trees -> 3 draw calls total!)
-    const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.42, 3.2, 6));
-    const trunkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.9 })
-    );
-    const foliageGeo = this.trackGeo(new THREE.ConeGeometry(2.1, 5.6, 7));
-    const foliageMat1 = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.84 })
-    );
-    const foliageMat2 = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.82 })
-    );
-    const treeCount = 46;
-    this.treeTrunkInstances = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-    this.treeCone1Instances = new THREE.InstancedMesh(foliageGeo, foliageMat1, treeCount);
-    this.treeCone2Instances = new THREE.InstancedMesh(foliageGeo, foliageMat2, treeCount);
-
-    for (let i = 0; i < treeCount; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const s = 0.82 + (i % 4) * 0.22;
-      const item: ScrolledTransform = {
-        x: side * (7.2 + (i % 5) * 3.1),
-        y: -2.4,
-        z: 12 - i * 4.7,
-        sx: s,
-        sy: s,
-        sz: s,
-        rx: 0,
-        ry: (i * 0.9) % Math.PI,
-        rz: 0,
-      };
-      this.treeData.push(item);
-      this.updateTreeInstance(i, item);
-    }
-    this.treeTrunkInstances.instanceMatrix.needsUpdate = true;
-    this.treeCone1Instances.instanceMatrix.needsUpdate = true;
-    this.treeCone2Instances.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.treeTrunkInstances, this.treeCone1Instances, this.treeCone2Instances);
-
-    // Instanced Saguaro Cacti along sun-drenched canyon rims
-    const cactusGeo = this.trackGeo(new THREE.CapsuleGeometry(0.32, 2.2, 5, 8));
-    const cactusMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#4d7c0f', roughness: 0.82 })
-    );
-    const cactusCount = 22;
-    this.cactusInstances = new THREE.InstancedMesh(cactusGeo, cactusMat, cactusCount);
-    for (let i = 0; i < cactusCount; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const s = 0.8 + (i % 3) * 0.25;
-      const item: ScrolledTransform = {
-        x: side * (5.6 + (i % 4) * 2.4),
-        y: -1.1,
-        z: 4 - i * 9.8,
-        sx: s,
-        sy: s,
-        sz: s,
-        rx: 0,
-        ry: i * 0.6,
-        rz: (i % 3 - 1) * 0.06,
-      };
-      this.cactusData.push(item);
-      this.applyTransform(this.cactusInstances, i, item);
-    }
-    this.cactusInstances.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.cactusInstances);
-
-    // Instanced Dramatic Red-Rock Canyon Arches spanning high over the track
-    const archGeo = this.trackGeo(new THREE.TorusGeometry(13.5, 1.55, 7, 18, Math.PI));
-    const archMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#b8542e',
-        roughness: 0.9,
-      })
-    );
-    const archCount = 5;
-    this.archInstances = new THREE.InstancedMesh(archGeo, archMat, archCount);
-    for (let i = 0; i < archCount; i++) {
-      const item: ScrolledTransform = {
-        x: (i % 2 === 0 ? -1 : 1) * 1.4,
-        y: -1.5,
-        z: -28 - i * 44,
-        sx: 1.0 + (i % 2) * 0.16,
-        sy: 0.95 + (i % 3) * 0.12,
-        sz: 1.25,
-        rx: 0,
-        ry: (i % 2 === 0 ? 1 : -1) * 0.12,
-        rz: 0,
-      };
-      this.archData.push(item);
-      this.applyTransform(this.archInstances, i, item);
-    }
-    this.archInstances.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.archInstances);
   }
 
   private buildSpeedlines(): void {
@@ -755,40 +547,6 @@ export class ReflexRidgeScene implements MiniGameScene {
       });
     }
     this.scene.add(this.speedlineInstances);
-  }
-
-  private applyTransform(
-    mesh: THREE.InstancedMesh,
-    index: number,
-    t: ScrolledTransform
-  ): void {
-    this.dummy.position.set(t.x, t.y, t.z);
-    this.dummy.rotation.set(t.rx, t.ry, t.rz);
-    this.dummy.scale.set(t.sx, t.sy, t.sz);
-    this.dummy.updateMatrix();
-    mesh.setMatrixAt(index, this.dummy.matrix);
-  }
-
-  private updateTreeInstance(index: number, t: ScrolledTransform): void {
-    const s = t.sx;
-    // Trunk
-    this.dummy.position.set(t.x, t.y + 1.6 * s, t.z);
-    this.dummy.rotation.set(0, t.ry, 0);
-    this.dummy.scale.set(s, s, s);
-    this.dummy.updateMatrix();
-    this.treeTrunkInstances.setMatrixAt(index, this.dummy.matrix);
-
-    // Lower foliage cone
-    this.dummy.position.set(t.x, t.y + 4.6 * s, t.z);
-    this.dummy.scale.set(s, s, s);
-    this.dummy.updateMatrix();
-    this.treeCone1Instances.setMatrixAt(index, this.dummy.matrix);
-
-    // Upper foliage cone
-    this.dummy.position.set(t.x, t.y + 6.9 * s, t.z);
-    this.dummy.scale.set(s * 0.76, s * 0.72, s * 0.76);
-    this.dummy.updateMatrix();
-    this.treeCone2Instances.setMatrixAt(index, this.dummy.matrix);
   }
 
   private buildCart(): THREE.Group {
@@ -899,24 +657,36 @@ export class ReflexRidgeScene implements MiniGameScene {
       this.spawnCoin(0, 1.75, zPos + 2.5);
       this.spawnCoin(0, 2.25, zPos);
       this.spawnCoin(0, 1.75, zPos - 2.5);
-    } else if (kind === 'dodge-right') {
-      const wall = new THREE.Mesh(this.dodgeWallGeo, this.dodgeWallMat);
-      wall.position.set(-0.95, 1.25, 0);
-      wall.castShadow = true;
-      const trim = new THREE.Mesh(this.dodgeTrimGeo, this.dodgeTrimMat);
-      trim.position.set(-0.95, 2.36, 0);
-      group.add(wall, trim);
-
-      this.spawnCoinLine(1.05, 1.35, zPos + 4, zPos - 4, 3);
     } else {
-      const wall = new THREE.Mesh(this.dodgeWallGeo, this.dodgeWallMat);
-      wall.position.set(0.95, 1.25, 0);
-      wall.castShadow = true;
-      const trim = new THREE.Mesh(this.dodgeTrimGeo, this.dodgeTrimMat);
-      trim.position.set(0.95, 2.36, 0);
-      group.add(wall, trim);
+      const side = kind === 'dodge-right' ? -1 : 1;
+      const cx = side * 0.95;
 
-      this.spawnCoinLine(-1.05, 1.35, zPos + 4, zPos - 4, 3);
+      // Detailed canyon timber/iron barrier panel
+      const wall = new THREE.Mesh(this.dodgeWallGeo, this.dodgeWallMat);
+      wall.position.set(cx, 1.22, 0);
+      wall.castShadow = true;
+
+      // Iron side posts framing the barrier
+      const leftPost = new THREE.Mesh(this.postGeo, this.postMat);
+      leftPost.position.set(cx - 0.88, 1.15, 0);
+      const rightPost = new THREE.Mesh(this.postGeo, this.postMat);
+      rightPost.position.set(cx + 0.88, 1.15, 0);
+
+      // Glowing violet top & bottom energy trim rails
+      const topTrim = new THREE.Mesh(this.dodgeTrimGeo, this.dodgeTrimMat);
+      topTrim.position.set(cx, 2.28, 0);
+      const midChevronA = new THREE.Mesh(this.dodgeTrimGeo, this.dodgeTrimMat);
+      midChevronA.scale.set(0.76, 0.75, 0.95);
+      midChevronA.position.set(cx, 1.52, 0.04);
+      midChevronA.rotation.z = side * -0.34;
+      const midChevronB = new THREE.Mesh(this.dodgeTrimGeo, this.dodgeTrimMat);
+      midChevronB.scale.set(0.76, 0.75, 0.95);
+      midChevronB.position.set(cx, 0.94, 0.04);
+      midChevronB.rotation.z = side * -0.34;
+
+      group.add(wall, leftPost, rightPost, topTrim, midChevronA, midChevronB);
+
+      this.spawnCoinLine(-side * 1.05, 1.35, zPos + 4, zPos - 4, 3);
     }
 
     this.scene.add(group);
@@ -1062,15 +832,18 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.sky.update(dt, envSpeed);
     this.water.update(dt, envSpeed * 0.52, this.boostTimer > 0 ? 0.55 : 0.34);
 
-    // Always keep avatar responsive to player pose
+    // Always keep avatar responsive to player pose + dynamic wind scarf
     const cartX = Math.max(-1.15, Math.min(1.15, pose.leanX * 1.15));
-    this.avatar.updateFromPose(pose, cartX, this.jumpVisualY);
+    this.avatar.updateFromPose(pose, cartX, this.jumpVisualY, dt);
+    const windNorm = this.paused
+      ? 0.15
+      : Math.min(1.5, this.speed / 16 + this.boostVisual * 0.45);
+    this.avatar.setWindSpeed(windNorm);
 
-    // Smooth dynamic FOV & post-processing boost/hit effects
+    // Smooth dynamic FOV & post-processing boost effect (hitFlash decays inside pipeline via triggerHitFlash)
     const targetBoost = this.boostTimer > 0 ? Math.min(1, this.boostTimer / 0.6) : 0;
     this.boostVisual += (targetBoost - this.boostVisual) * Math.min(1, dt * 8);
     this.pipeline.setBoostEffect(this.boostVisual);
-    this.pipeline.setHitFlash(Math.min(1, this.hitFlashTimer / 0.45));
 
     const targetFov = 62 + this.boostVisual * 7.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
@@ -1100,7 +873,7 @@ export class ReflexRidgeScene implements MiniGameScene {
   };
 
   private updateSimulation(dt: number, now: number): void {
-    const cfg = DIFFICULTY_CONFIG[this.difficulty];
+    const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
     const pose = poseEngine.getState();
 
     // Countdown before moving
@@ -1115,6 +888,7 @@ export class ReflexRidgeScene implements MiniGameScene {
           soundEngine.startAdventureMusic();
         }
       }
+      this.foliage.update(dt, 0);
       return;
     }
 
@@ -1142,12 +916,16 @@ export class ReflexRidgeScene implements MiniGameScene {
     const targetSpeed =
       cfg.baseSpeed +
       (cfg.maxSpeed - cfg.baseSpeed) * progressRatio +
-      Math.min(6, this.combo * 0.55) +
-      (this.boostTimer > 0 ? 8.5 : 0);
+      Math.min(4.0, this.combo * 0.35) +
+      (this.boostTimer > 0 ? 7.0 : 0);
 
     this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 3.5);
     const dz = this.speed * dt;
     this.distance += dz;
+
+    // Scroll sculpted canyon terrain & foliage/wildlife
+    this.terrain.updateScroll(dz);
+    this.foliage.update(dt, dz);
 
     // Scroll instanced ties & pillars (zero allocations)
     for (let i = 0; i < this.tiePositions.length; i++) {
@@ -1175,56 +953,8 @@ export class ReflexRidgeScene implements MiniGameScene {
     }
     this.pillarInstances.instanceMatrix.needsUpdate = true;
 
-    // Scroll instanced mesas, rocks, trees, cacti & canyon arches
-    const mesaSpan = this.mesaData.length * 8.6;
-    for (let i = 0; i < this.mesaData.length; i++) {
-      const m = this.mesaData[i];
-      m.z += dz;
-      if (m.z > 22) m.z -= mesaSpan;
-      this.applyTransform(this.mesaInstances, i, m);
-    }
-    this.mesaInstances.instanceMatrix.needsUpdate = true;
-
-    const rockSpan = this.rockData.length * 8.4;
-    for (let i = 0; i < this.rockData.length; i++) {
-      const r = this.rockData[i];
-      r.z += dz;
-      if (r.z > 14) r.z -= rockSpan;
-      this.applyTransform(this.rockInstances, i, r);
-    }
-    this.rockInstances.instanceMatrix.needsUpdate = true;
-
-    const treeSpan = this.treeData.length * 4.7;
-    for (let i = 0; i < this.treeData.length; i++) {
-      const t = this.treeData[i];
-      t.z += dz;
-      if (t.z > 14) t.z -= treeSpan;
-      this.updateTreeInstance(i, t);
-    }
-    this.treeTrunkInstances.instanceMatrix.needsUpdate = true;
-    this.treeCone1Instances.instanceMatrix.needsUpdate = true;
-    this.treeCone2Instances.instanceMatrix.needsUpdate = true;
-
-    const cactusSpan = this.cactusData.length * 9.8;
-    for (let i = 0; i < this.cactusData.length; i++) {
-      const c = this.cactusData[i];
-      c.z += dz;
-      if (c.z > 14) c.z -= cactusSpan;
-      this.applyTransform(this.cactusInstances, i, c);
-    }
-    this.cactusInstances.instanceMatrix.needsUpdate = true;
-
-    const archSpan = this.archData.length * 44;
-    for (let i = 0; i < this.archData.length; i++) {
-      const a = this.archData[i];
-      a.z += dz;
-      if (a.z > 18) a.z -= archSpan;
-      this.applyTransform(this.archInstances, i, a);
-    }
-    this.archInstances.instanceMatrix.needsUpdate = true;
-
     // Update radial boost speedlines
-    const speedFactor = Math.max(0, (this.speed - 25) / 18);
+    const speedFactor = Math.max(0, (this.speed - 17) / 14);
     const lineIntensity = Math.min(1, this.boostVisual * 0.9 + speedFactor * 0.35);
     this.speedlineMat.opacity = lineIntensity * 0.72;
     this.speedlineInstances.visible = lineIntensity > 0.03;
@@ -1309,14 +1039,18 @@ export class ReflexRidgeScene implements MiniGameScene {
             highlightEngine.captureMoment(`${this.combo}x Mega-Combo!`, 'ON FIRE', this.score);
           }
         } else {
+          // Obstacle hit: red screen vignette/pulse + avatar stagger + shake + audio (ZERO hit text!)
           this.hits++;
+          this.hitNonce++;
           this.combo = 0;
           this.boostTimer = 0;
-          this.hitFlashTimer = 0.45;
+          this.hitFlashTimer = 0.48;
           this.shakeTimer = 0.35;
+          this.pipeline.triggerHitFlash(0.95);
+          this.avatar.triggerHitReaction();
           soundEngine.playHit();
-          this.addCallout('AUTSCH! TREFFER', '#fb7185');
           this.spawnBurst(playerX, 1.2, 0, '#fb7185', 18, true);
+          this.emitHud();
 
           if (this.difficulty === 'endless' && this.hits >= 3) {
             this.finishRun();
@@ -1448,7 +1182,7 @@ export class ReflexRidgeScene implements MiniGameScene {
   }
 
   private emitHud(): void {
-    const cfg = DIFFICULTY_CONFIG[this.difficulty];
+    const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
     const remaining =
       this.difficulty === 'endless'
         ? Math.max(0, 3 - this.hits)
@@ -1465,13 +1199,15 @@ export class ReflexRidgeScene implements MiniGameScene {
       coins: this.coinsCollected,
       combo: this.combo,
       maxCombo: this.maxCombo,
-      speedKmh: Math.round(this.speed * 3.1),
+      speedKmh: Math.round(this.speed * 3.4),
       progress,
       distanceMeters: Math.round(this.distance),
       timeRemaining: remaining,
       hits: this.hits,
       dodged: this.dodged,
       boostActive: this.boostTimer > 0,
+      hitFlash: Math.min(1, this.hitFlashTimer / 0.48),
+      hitNonce: this.hitNonce,
       statusLabel: this.boostTimer > 0 ? 'SPEED BOOST' : undefined,
       countdown: Math.max(0, Math.ceil(this.countdownTimer)),
       callouts: this.callouts.map(({ id, text, color }) => ({ id, text, color })),
@@ -1489,15 +1225,13 @@ export class ReflexRidgeScene implements MiniGameScene {
     window.removeEventListener('resize', this.handleResize);
     soundEngine.stopMusic();
 
+    this.terrain.dispose();
+    this.foliage.dispose();
+    this.woodTextures.dispose();
+    this.railTextures.dispose();
+
     this.tieInstances?.dispose();
     this.pillarInstances?.dispose();
-    this.mesaInstances?.dispose();
-    this.rockInstances?.dispose();
-    this.treeTrunkInstances?.dispose();
-    this.treeCone1Instances?.dispose();
-    this.treeCone2Instances?.dispose();
-    this.cactusInstances?.dispose();
-    this.archInstances?.dispose();
     this.speedlineInstances?.dispose();
 
     for (const geo of this.sharedGeos) geo.dispose();

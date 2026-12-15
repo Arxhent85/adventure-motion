@@ -174,13 +174,19 @@ class SoundEngine {
   }
 
   public playCoin(combo = 1): void {
-    const pitchBoost = Math.min(1.5, 1 + combo * 0.04);
+    const pitchBoost = Math.min(1.55, 1 + combo * 0.045);
     this.playTone(880 * pitchBoost, 0.09, 'sine', 0.13, 1320 * pitchBoost);
-    this.playTone(1320 * pitchBoost, 0.12, 'triangle', 0.09, undefined, 0.06);
+    this.playTone(1320 * pitchBoost, 0.12, 'triangle', 0.095, undefined, 0.055);
+    // Rewarding sparkling harmonic chime on high combos
+    if (combo >= 4) {
+      this.playTone(1760 * Math.min(1.35, pitchBoost), 0.16, 'sine', 0.075, undefined, 0.1);
+    }
   }
 
   public playJump(): void {
-    this.playTone(260, 0.22, 'sine', 0.15, 620);
+    this.playTone(260, 0.22, 'sine', 0.15, 640);
+    // Crisp upward wind-whoosh
+    this.playNoiseBurst(0.18, 'bandpass', 700, 2100, 1.1, 0.075, 0.02);
   }
 
   public playBoost(): void {
@@ -193,8 +199,11 @@ class SoundEngine {
   }
 
   public playHit(): void {
-    this.playTone(140, 0.24, 'sawtooth', 0.18, 55);
-    this.playTone(95, 0.2, 'square', 0.1, 45, 0.04);
+    // Punchy low-end sub-thump + mid-grit crunch for unmistakable visceral impact
+    this.playTone(115, 0.26, 'sine', 0.26, 36);
+    this.playTone(145, 0.22, 'sawtooth', 0.16, 52);
+    this.playTone(95, 0.18, 'square', 0.09, 42, 0.03);
+    this.playNoiseBurst(0.17, 'bandpass', 780, 190, 1.1, 0.2, 0.008);
   }
 
   public playShutter(): void {
@@ -271,11 +280,10 @@ class SoundEngine {
    * Hollow inflatable-raft vs canyon rock thud + brief water jolt.
    */
   public playRockBump(): void {
-    // Hollow rubbery thump
-    this.playTone(135, 0.22, 'triangle', 0.22, 48);
-    this.playTone(88, 0.18, 'sine', 0.18, 38, 0.02);
-    // Grit/rock crunch
-    this.playNoiseBurst(0.14, 'bandpass', 620, 220, 1.4, 0.16, 0.008);
+    // Deep visceral sub-thump + hollow rubbery raft jolt + rock crunch
+    this.playTone(110, 0.25, 'sine', 0.25, 36);
+    this.playTone(140, 0.21, 'triangle', 0.21, 48, 0.015);
+    this.playNoiseBurst(0.16, 'bandpass', 680, 210, 1.35, 0.19, 0.008);
   }
 
   /**

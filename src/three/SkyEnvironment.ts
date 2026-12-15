@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+import type { SkyTimeOfDay } from '../types/game';
+import { createWeatherNoiseTexture } from './ProceduralTextures';
 
 export type SkyTheme = 'canyon-golden' | 'river-tropical';
 
 export interface SkyEnvironmentOptions {
   theme: SkyTheme;
+  mood?: SkyTimeOfDay;
   enableClouds?: boolean;
   enablePmrem?: boolean;
+  enableSunShafts?: boolean;
 }
 
 interface ThemePalette {
@@ -26,46 +30,173 @@ interface ThemePalette {
   hemiIntensity: number;
   rimLightColor: string;
   rimLightIntensity: number;
+  sunShaftStrength: number;
 }
 
-const THEME_PALETTES: Record<SkyTheme, ThemePalette> = {
+const MOOD_PALETTES: Record<SkyTheme, Record<SkyTimeOfDay, ThemePalette>> = {
   'canyon-golden': {
-    zenithColor: '#1b49a8',
-    midSkyColor: '#38a8e8',
-    horizonColor: '#ffbe76',
-    nadirColor: '#b4532a',
-    sunColor: '#fff5cc',
-    cloudLightColor: '#fff7e6',
-    cloudShadowColor: '#d89b88',
-    fogColor: '#f3c392',
-    fogDensity: 0.0064,
-    sunDirection: [0.42, 0.34, -0.84],
-    sunLightColor: '#fff0c4',
-    sunLightIntensity: 2.15,
-    hemiSkyColor: '#bae6fd',
-    hemiGroundColor: '#b4532a',
-    hemiIntensity: 1.08,
-    rimLightColor: '#38bdf8',
-    rimLightIntensity: 0.55,
+    morning: {
+      zenithColor: '#1d63c4',
+      midSkyColor: '#52bdf2',
+      horizonColor: '#fde4b8',
+      nadirColor: '#b96438',
+      sunColor: '#fffbeb',
+      cloudLightColor: '#ffffff',
+      cloudShadowColor: '#b5cde2',
+      fogColor: '#edd7b8',
+      fogDensity: 0.0052,
+      sunDirection: [0.38, 0.54, -0.75],
+      sunLightColor: '#fff6db',
+      sunLightIntensity: 2.1,
+      hemiSkyColor: '#d0efff',
+      hemiGroundColor: '#b96438',
+      hemiIntensity: 1.12,
+      rimLightColor: '#38bdf8',
+      rimLightIntensity: 0.52,
+      sunShaftStrength: 0.34,
+    },
+    golden: {
+      zenithColor: '#1b49a8',
+      midSkyColor: '#38a8e8',
+      horizonColor: '#ffbe76',
+      nadirColor: '#b4532a',
+      sunColor: '#fff5cc',
+      cloudLightColor: '#fff7e6',
+      cloudShadowColor: '#d89b88',
+      fogColor: '#f3c392',
+      fogDensity: 0.006,
+      sunDirection: [0.42, 0.34, -0.84],
+      sunLightColor: '#fff0c4',
+      sunLightIntensity: 2.2,
+      hemiSkyColor: '#bae6fd',
+      hemiGroundColor: '#b4532a',
+      hemiIntensity: 1.08,
+      rimLightColor: '#38bdf8',
+      rimLightIntensity: 0.58,
+      sunShaftStrength: 0.45,
+    },
+    sunset: {
+      zenithColor: '#242b7a',
+      midSkyColor: '#a84f86',
+      horizonColor: '#ff8a4c',
+      nadirColor: '#7c2d12',
+      sunColor: '#ffd996',
+      cloudLightColor: '#ffd8a8',
+      cloudShadowColor: '#7a4468',
+      fogColor: '#e5946d',
+      fogDensity: 0.0066,
+      sunDirection: [0.48, 0.21, -0.85],
+      sunLightColor: '#ffd08c',
+      sunLightIntensity: 2.15,
+      hemiSkyColor: '#fbcfe8',
+      hemiGroundColor: '#9a3412',
+      hemiIntensity: 1.0,
+      rimLightColor: '#60a5fa',
+      rimLightIntensity: 0.65,
+      sunShaftStrength: 0.58,
+    },
+    twilight: {
+      zenithColor: '#111942',
+      midSkyColor: '#373078',
+      horizonColor: '#e07a6e',
+      nadirColor: '#3b1d2e',
+      sunColor: '#ffc49b',
+      cloudLightColor: '#f5b7a5',
+      cloudShadowColor: '#3c315e',
+      fogColor: '#8d5b6f',
+      fogDensity: 0.0068,
+      sunDirection: [0.44, 0.14, -0.88],
+      sunLightColor: '#ffb788',
+      sunLightIntensity: 1.75,
+      hemiSkyColor: '#93c5fd',
+      hemiGroundColor: '#581c4a',
+      hemiIntensity: 0.92,
+      rimLightColor: '#38bdf8',
+      rimLightIntensity: 0.72,
+      sunShaftStrength: 0.5,
+    },
   },
   'river-tropical': {
-    zenithColor: '#0369a1',
-    midSkyColor: '#22b8e8',
-    horizonColor: '#c8f5fc',
-    nadirColor: '#0e7490',
-    sunColor: '#fffbe6',
-    cloudLightColor: '#ffffff',
-    cloudShadowColor: '#93c5e8',
-    fogColor: '#9de5f2',
-    fogDensity: 0.0058,
-    sunDirection: [-0.36, 0.5, -0.79],
-    sunLightColor: '#fffbeb',
-    sunLightIntensity: 2.2,
-    hemiSkyColor: '#e0f2fe',
-    hemiGroundColor: '#0f766e',
-    hemiIntensity: 1.15,
-    rimLightColor: '#5eead4',
-    rimLightIntensity: 0.5,
+    morning: {
+      zenithColor: '#0284c7',
+      midSkyColor: '#38ccf0',
+      horizonColor: '#d9fafd',
+      nadirColor: '#0e7490',
+      sunColor: '#fffef0',
+      cloudLightColor: '#ffffff',
+      cloudShadowColor: '#9bd3ea',
+      fogColor: '#a8ecf5',
+      fogDensity: 0.0052,
+      sunDirection: [-0.34, 0.58, -0.74],
+      sunLightColor: '#fffdf2',
+      sunLightIntensity: 2.2,
+      hemiSkyColor: '#e0f2fe',
+      hemiGroundColor: '#0f766e',
+      hemiIntensity: 1.18,
+      rimLightColor: '#5eead4',
+      rimLightIntensity: 0.5,
+      sunShaftStrength: 0.36,
+    },
+    golden: {
+      zenithColor: '#0369a1',
+      midSkyColor: '#22b8e8',
+      horizonColor: '#d6f5e3',
+      nadirColor: '#0f766e',
+      sunColor: '#fff6d1',
+      cloudLightColor: '#fffdf5',
+      cloudShadowColor: '#88bfd8',
+      fogColor: '#a6e4e8',
+      fogDensity: 0.0058,
+      sunDirection: [-0.38, 0.42, -0.82],
+      sunLightColor: '#fff3cc',
+      sunLightIntensity: 2.25,
+      hemiSkyColor: '#e0f2fe',
+      hemiGroundColor: '#0f766e',
+      hemiIntensity: 1.15,
+      rimLightColor: '#38bdf8',
+      rimLightIntensity: 0.55,
+      sunShaftStrength: 0.46,
+    },
+    sunset: {
+      zenithColor: '#1e3a8a',
+      midSkyColor: '#0ea5b7',
+      horizonColor: '#ffb57a',
+      nadirColor: '#115e59',
+      sunColor: '#ffe0a3',
+      cloudLightColor: '#ffe4bd',
+      cloudShadowColor: '#5b6c94',
+      fogColor: '#d8b69d',
+      fogDensity: 0.0063,
+      sunDirection: [-0.46, 0.24, -0.85],
+      sunLightColor: '#ffd494',
+      sunLightIntensity: 2.1,
+      hemiSkyColor: '#fde68a',
+      hemiGroundColor: '#0f766e',
+      hemiIntensity: 1.05,
+      rimLightColor: '#2dd4bf',
+      rimLightIntensity: 0.62,
+      sunShaftStrength: 0.58,
+    },
+    twilight: {
+      zenithColor: '#0f1742',
+      midSkyColor: '#1d4f7a',
+      horizonColor: '#f0947d',
+      nadirColor: '#134e4a',
+      sunColor: '#ffc99e',
+      cloudLightColor: '#f7c1ab',
+      cloudShadowColor: '#364d73',
+      fogColor: '#758fa8',
+      fogDensity: 0.0066,
+      sunDirection: [-0.42, 0.16, -0.89],
+      sunLightColor: '#ffbe8f',
+      sunLightIntensity: 1.75,
+      hemiSkyColor: '#7dd3fc',
+      hemiGroundColor: '#115e59',
+      hemiIntensity: 0.95,
+      rimLightColor: '#22d3ee',
+      rimLightIntensity: 0.7,
+      sunShaftStrength: 0.5,
+    },
   },
 };
 
@@ -88,86 +219,98 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uCloudLightColor;
 uniform vec3 uCloudShadowColor;
+uniform sampler2D uWeatherTex;
 uniform float uTime;
 uniform float uEnableClouds;
+uniform float uSunShaftStrength;
 
 varying vec3 vWorldDirection;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float valueNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(vec2 p) {
-  float value = 0.0;
-  float amp = 0.52;
-  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-  for (int i = 0; i < 4; i++) {
-    value += amp * valueNoise(p);
-    p = rot * p * 2.05 + vec2(17.1, 31.7);
-    amp *= 0.5;
-  }
-  return value;
-}
 
 void main() {
   vec3 dir = normalize(vWorldDirection);
   float h = dir.y;
 
-  // Multi-stop vertical sky gradient
+  // Multi-stop vertical atmospheric sky gradient
   vec3 skyCol;
   if (h >= 0.0) {
     float tLow = smoothstep(0.0, 0.28, h);
-    float tHigh = smoothstep(0.18, 0.85, h);
+    float tHigh = smoothstep(0.16, 0.84, h);
     skyCol = mix(uHorizonColor, uMidSkyColor, tLow);
     skyCol = mix(skyCol, uZenithColor, tHigh);
   } else {
     skyCol = mix(uHorizonColor, uNadirColor, smoothstep(0.0, -0.38, h));
   }
 
-  // Sun disc + warm atmospheric Mie scatter
+  // Sun disc + layered Mie atmospheric glow
   vec3 sunDir = normalize(uSunDir);
   float sunDot = max(dot(dir, sunDir), 0.0);
-  float sunHalo = pow(sunDot, 7.0) * 0.42 + pow(sunDot, 48.0) * 0.55;
-  float sunDisc = smoothstep(0.9965, 0.9991, sunDot);
+  float sunHaloWide = pow(sunDot, 5.5) * 0.36;
+  float sunHaloTight = pow(sunDot, 42.0) * 0.52;
+  float sunDisc = smoothstep(0.9968, 0.9992, sunDot);
 
-  // Subtle horizon warmth boost toward the sun azimuth
-  float horizonBand = exp(-abs(h) * 6.5);
-  skyCol += uSunColor * sunHalo * (0.65 + 0.55 * horizonBand);
-  // HDR peak on the sun disc so selective bloom gives it a soft arcade glow
-  skyCol += uSunColor * sunDisc * 2.1;
+  float horizonBand = exp(-abs(h) * 6.0);
+  skyCol += uSunColor * (sunHaloWide + sunHaloTight) * (0.65 + 0.52 * horizonBand);
+  // Crisp HDR sun disc for gentle selective bloom
+  skyCol += uSunColor * sunDisc * 2.15;
 
-  // Stylized drifting arcade clouds above the horizon
-  if (uEnableClouds > 0.5 && h > 0.025) {
-    vec2 cloudUv = dir.xz / (h + 0.22);
-    vec2 drift = vec2(uTime * 0.022, uTime * 0.045);
-    float n1 = fbm(cloudUv * 1.15 + drift);
-    float n2 = fbm(cloudUv * 2.35 - drift * 0.6 + vec2(4.2, 8.7));
-    float density = smoothstep(0.46, 0.78, n1 * 0.72 + n2 * 0.34);
+  // Dual-layer wind-sheared volumetric-feeling clouds via toroidal Weather DataTexture
+  float cloudMask = 0.0;
+  if (uEnableClouds > 0.5 && h > 0.015) {
+    vec2 planeUv = dir.xz / (h + 0.24);
+    float horizonFade = smoothstep(0.02, 0.24, h);
 
-    // Fade clouds near horizon so they tuck cleanly into atmospheric haze
-    float horizonFade = smoothstep(0.03, 0.24, h);
-    density *= horizonFade * 0.88;
+    // Layer 1: High-altitude wind-sheared cirrus wisps
+    vec2 uvHigh = planeUv * 0.16 + vec2(uTime * 0.008, uTime * 0.014);
+    vec4 sHigh = texture2D(uWeatherTex, uvHigh);
+    float cirrus = smoothstep(0.56, 0.86, sHigh.a * 0.72 + sHigh.g * 0.28) * 0.42 * horizonFade;
 
-    // Stylized top/sunlit shading
-    float sunLit = clamp(0.45 + 0.55 * sunDot + (n1 - n2) * 0.55, 0.0, 1.0);
-    vec3 cloudCol = mix(uCloudShadowColor, uCloudLightColor, sunLit);
-    // Silver lining near sun
-    cloudCol += uSunColor * pow(sunDot, 12.0) * 0.35;
+    // Layer 2: Sculpted mid-altitude cumulus billows with punchy BotW/Aurelia contrast
+    vec2 uvCumulus = planeUv * 0.26 + vec2(uTime * 0.015, uTime * 0.032);
+    vec2 uvDetail = planeUv * 0.58 - vec2(uTime * 0.011, -uTime * 0.022);
+    vec4 s1 = texture2D(uWeatherTex, uvCumulus);
+    vec4 s2 = texture2D(uWeatherTex, uvDetail);
 
-    skyCol = mix(skyCol, cloudCol, density);
+    float shape = s1.r * 0.66 + s2.g * 0.34;
+    float cumulus = smoothstep(0.45, 0.72, shape) * horizonFade * 0.94;
+
+    // Directional sun-side cloud shading for rich cream tops vs atmospheric undersides
+    vec2 sunStep = sunDir.xz * 0.065;
+    float litSample = texture2D(uWeatherTex, uvCumulus + sunStep).r;
+    float thickness = clamp((s1.r - litSample) * 2.5 + 0.52, 0.0, 1.0);
+    float sunLit = smoothstep(0.18, 0.88, thickness * 0.72 + sunDot * 0.42);
+
+    vec3 deepShadow = uCloudShadowColor * 0.84;
+    vec3 cumulusCol = mix(deepShadow, uCloudLightColor, sunLit);
+    // Warm sunlit silver lining around cloud edges near the sun
+    cumulusCol += uSunColor * pow(sunDot, 8.0) * (1.0 - cumulus * 0.38) * 0.55;
+
+    skyCol = mix(skyCol, mix(uCloudLightColor, uSunColor, 0.25), cirrus);
+    skyCol = mix(skyCol, cumulusCol, cumulus);
+    cloudMask = clamp(cumulus + cirrus * 0.45, 0.0, 1.0);
+  }
+
+  // Analytical volumetric golden sun-shafts / crepuscular rays radiating from the sun
+  if (uSunShaftStrength > 0.01 && h > -0.05) {
+    vec3 upRef = abs(sunDir.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 sunRight = normalize(cross(upRef, sunDir));
+    vec3 sunUp = cross(sunDir, sunRight);
+    float px = dot(dir, sunRight);
+    float py = dot(dir, sunUp);
+    float rayAngle = atan(py, px);
+
+    float rayTex1 = texture2D(
+      uWeatherTex,
+      vec2(rayAngle * 0.52 + uTime * 0.016, 0.35 + sunDot * 0.25)
+    ).g;
+    float rayTex2 = texture2D(
+      uWeatherTex,
+      vec2(rayAngle * 1.1 - uTime * 0.011, 0.65 - sunDot * 0.2)
+    ).a;
+    float rayPattern = smoothstep(0.28, 0.78, rayTex1 * 0.62 + rayTex2 * 0.38);
+    float cone = pow(sunDot, 2.35) * smoothstep(0.998, 0.91, sunDot);
+    float shafts = cone * rayPattern * (1.0 - cloudMask * 0.42) * uSunShaftStrength;
+
+    skyCol += uSunColor * shafts * 0.82;
   }
 
   gl_FragColor = vec4(skyCol, 1.0);
@@ -179,12 +322,18 @@ export class SkyEnvironment {
   public readonly sunLight: THREE.DirectionalLight;
   public readonly hemiLight: THREE.HemisphereLight;
 
+  private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
+  private readonly theme: SkyTheme;
+  private readonly enablePmrem: boolean;
+  private readonly enableSunShafts: boolean;
+
   private readonly rimLight: THREE.DirectionalLight;
+  private readonly weatherTex: THREE.DataTexture;
   private readonly skyGeo: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly skyMesh: THREE.Mesh;
-  private readonly pmremTarget: THREE.WebGLRenderTarget | null;
+  private pmremTarget: THREE.WebGLRenderTarget | null = null;
   private readonly previousEnv: THREE.Texture | null;
   private elapsed = 0;
   private disposed = false;
@@ -194,18 +343,24 @@ export class SkyEnvironment {
     scene: THREE.Scene,
     options: SkyEnvironmentOptions
   ) {
+    this.renderer = renderer;
     this.scene = scene;
-    const palette = THEME_PALETTES[options.theme];
+    this.theme = options.theme;
+    this.enablePmrem = options.enablePmrem !== false;
+    this.enableSunShafts = options.enableSunShafts !== false;
+
+    const initialMood: SkyTimeOfDay = options.mood ?? 'golden';
+    const palette = MOOD_PALETTES[this.theme][initialMood];
     const enableClouds = options.enableClouds !== false;
-    const enablePmrem = options.enablePmrem !== false;
 
     this.sunDirection = new THREE.Vector3(...palette.sunDirection).normalize();
+    this.weatherTex = createWeatherNoiseTexture(128);
 
-    // Scene atmospheric fog matched to horizon color
+    // Atmospheric FogExp2 matched to horizon
     this.scene.fog = new THREE.FogExp2(palette.fogColor, palette.fogDensity);
     this.scene.background = new THREE.Color(palette.horizonColor);
 
-    // Custom GLSL Sky Dome
+    // Custom GLSL Sky Dome with toroidal Weather DataTexture clouds + sun shafts
     this.skyGeo = new THREE.SphereGeometry(215, 32, 20);
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
@@ -222,8 +377,12 @@ export class SkyEnvironment {
         uSunColor: { value: new THREE.Color(palette.sunColor) },
         uCloudLightColor: { value: new THREE.Color(palette.cloudLightColor) },
         uCloudShadowColor: { value: new THREE.Color(palette.cloudShadowColor) },
+        uWeatherTex: { value: this.weatherTex },
         uTime: { value: 0 },
         uEnableClouds: { value: enableClouds ? 1.0 : 0.0 },
+        uSunShaftStrength: {
+          value: this.enableSunShafts ? palette.sunShaftStrength : 0.0,
+        },
       },
     });
     this.skyMesh = new THREE.Mesh(this.skyGeo, this.skyMat);
@@ -231,7 +390,7 @@ export class SkyEnvironment {
     this.skyMesh.renderOrder = -100;
     this.scene.add(this.skyMesh);
 
-    // Vibrant Hemisphere ambient bounce light
+    // 3-point BotW lighting: Hemisphere + Shadow Sun + Opposing Cool Rim
     this.hemiLight = new THREE.HemisphereLight(
       palette.hemiSkyColor,
       palette.hemiGroundColor,
@@ -239,7 +398,6 @@ export class SkyEnvironment {
     );
     this.scene.add(this.hemiLight);
 
-    // Crisp sun DirectionalLight with soft shadow map
     this.sunLight = new THREE.DirectionalLight(
       palette.sunLightColor,
       palette.sunLightIntensity
@@ -253,42 +411,78 @@ export class SkyEnvironment {
     const shadowRes = isMobile ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 130;
-    this.sunLight.shadow.camera.left = -22;
-    this.sunLight.shadow.camera.right = 22;
-    this.sunLight.shadow.camera.top = 22;
-    this.sunLight.shadow.camera.bottom = -22;
+    this.sunLight.shadow.camera.far = 135;
+    this.sunLight.shadow.camera.left = -24;
+    this.sunLight.shadow.camera.right = 24;
+    this.sunLight.shadow.camera.top = 24;
+    this.sunLight.shadow.camera.bottom = -24;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
-    // Subtle cool rim light opposite the sun for Nintendo-style silhouette pop
     this.rimLight = new THREE.DirectionalLight(
       palette.rimLightColor,
       palette.rimLightIntensity
     );
     this.rimLight.position.set(
-      -this.sunDirection.x * 24,
+      -this.sunDirection.x * 26,
       14,
-      -this.sunDirection.z * 20
+      -this.sunDirection.z * 22
     );
     this.scene.add(this.rimLight);
 
-    // Procedural PMREM environment map baked once from the sky dome
     this.previousEnv = this.scene.environment;
-    if (enablePmrem) {
-      this.pmremTarget = this.bakeSkyPmrem(renderer);
-      if (this.pmremTarget) {
-        this.scene.environment = this.pmremTarget.texture;
-      }
-    } else {
-      this.pmremTarget = null;
+    if (this.enablePmrem) {
+      this.rebuildPmrem();
     }
   }
 
-  private bakeSkyPmrem(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget | null {
+  public setMood(mood: SkyTimeOfDay): void {
+    if (this.disposed) return;
+    const palette = MOOD_PALETTES[this.theme][mood];
+
+    this.sunDirection.set(...palette.sunDirection).normalize();
+
+    (this.skyMat.uniforms.uZenithColor.value as THREE.Color).set(palette.zenithColor);
+    (this.skyMat.uniforms.uMidSkyColor.value as THREE.Color).set(palette.midSkyColor);
+    (this.skyMat.uniforms.uHorizonColor.value as THREE.Color).set(palette.horizonColor);
+    (this.skyMat.uniforms.uNadirColor.value as THREE.Color).set(palette.nadirColor);
+    (this.skyMat.uniforms.uSunDir.value as THREE.Vector3).copy(this.sunDirection);
+    (this.skyMat.uniforms.uSunColor.value as THREE.Color).set(palette.sunColor);
+    (this.skyMat.uniforms.uCloudLightColor.value as THREE.Color).set(palette.cloudLightColor);
+    (this.skyMat.uniforms.uCloudShadowColor.value as THREE.Color).set(palette.cloudShadowColor);
+    this.skyMat.uniforms.uSunShaftStrength.value = this.enableSunShafts
+      ? palette.sunShaftStrength
+      : 0.0;
+
+    this.scene.fog = new THREE.FogExp2(palette.fogColor, palette.fogDensity);
+    this.scene.background = new THREE.Color(palette.horizonColor);
+
+    this.sunLight.color.set(palette.sunLightColor);
+    this.sunLight.intensity = palette.sunLightIntensity;
+    this.sunLight.position.copy(this.sunDirection).multiplyScalar(48);
+
+    this.hemiLight.color.set(palette.hemiSkyColor);
+    this.hemiLight.groundColor.set(palette.hemiGroundColor);
+    this.hemiLight.intensity = palette.hemiIntensity;
+
+    this.rimLight.color.set(palette.rimLightColor);
+    this.rimLight.intensity = palette.rimLightIntensity;
+    this.rimLight.position.set(
+      -this.sunDirection.x * 26,
+      14,
+      -this.sunDirection.z * 22
+    );
+
+    if (this.enablePmrem) {
+      this.rebuildPmrem();
+    }
+  }
+
+  private rebuildPmrem(): void {
+    const oldTarget = this.pmremTarget;
     try {
-      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
       pmremGenerator.compileCubemapShader();
 
       const tempScene = new THREE.Scene();
@@ -299,9 +493,12 @@ export class SkyEnvironment {
       const rt = pmremGenerator.fromScene(tempScene, 0.035);
       tempGeo.dispose();
       pmremGenerator.dispose();
-      return rt;
+
+      this.pmremTarget = rt;
+      this.scene.environment = rt.texture;
+      oldTarget?.dispose();
     } catch {
-      return null;
+      // Keep previous PMREM target if baking fails
     }
   }
 
@@ -321,14 +518,20 @@ export class SkyEnvironment {
     this.scene.remove(this.hemiLight);
     this.scene.remove(this.rimLight);
 
+    this.sunLight.dispose();
+    this.hemiLight.dispose();
+    this.rimLight.dispose();
+
     this.skyGeo.dispose();
     this.skyMat.dispose();
+    this.weatherTex.dispose();
 
     if (this.pmremTarget) {
       if (this.scene.environment === this.pmremTarget.texture) {
         this.scene.environment = this.previousEnv;
       }
       this.pmremTarget.dispose();
+      this.pmremTarget = null;
     }
   }
 }

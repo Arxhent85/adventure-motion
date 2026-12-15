@@ -37,11 +37,37 @@ interface LimbSegment {
   baseLength: number;
 }
 
+type AccessoryKind = 'goggles' | 'headband' | 'visor' | 'cap';
+
+const SCARF_SEGMENTS = 14;
+const SCARF_COLS = 3;
+
 /**
- * Expressive 3D Adventurer Avatar (Kinect Adventures / Nintendo arcade style)
- * mapped in real time to the 33 MediaPipe Pose landmarks, with rich procedural
- * fallback poses for demo/keyboard play, dynamic raft counter-balance, hit/celebrate
- * reactions, and VRM adapter scaffolding.
+ * Injects an Aurelia-style warm sunlit Fresnel rim highlight into a MeshStandardMaterial
+ * so the hero silhouette pops crisply against both bright canyon skies and deep rapids.
+ */
+function applyWarmFresnelRim(
+  mat: THREE.MeshStandardMaterial,
+  strength = 0.32
+): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      float avatarRim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.8);
+      outgoingLight += avatarRim * vec3(1.0, 0.72, 0.36) * ${strength.toFixed(2)};
+      #include <opaque_fragment>
+      `
+    );
+  };
+  mat.customProgramCacheKey = () => `avatar-warm-rim-${strength.toFixed(2)}`;
+}
+
+/**
+ * Iconic Nintendo / Zelda / Aurelia-inspired 3D Hero Adventurer Avatar.
+ * Features sculpted proportions, layered tunic & expedition backpack, expressive eyes/hair,
+ * per-preset signature accessories (goggles/headband/visor/cap), warm Fresnel rim lighting,
+ * a multi-segment wind-driven ribbon scarf, zero-GC pose tracking, and VRM adapter scaffolding.
  */
 export class AvatarRig {
   public readonly group = new THREE.Group();
@@ -55,14 +81,29 @@ export class AvatarRig {
   private currentRoll = 0;
   private currentPitch = 0;
 
+  private targetWindSpeed = 0.55;
+  private currentWindSpeed = 0.55;
+  private prevJumpY = 0;
+  private verticalVel = 0;
+  private currentLean = 0;
+
   private hitTimer = 0;
   private celebrateTimer = 0;
   private animTime = 0;
 
+  // Body parts
   private head: THREE.Group;
-  private torso: THREE.Mesh;
-  private belt: THREE.Mesh;
+  private accessoryGroups: Record<AccessoryKind, THREE.Group>;
+  private headbandTails: THREE.Group | null = null;
+
+  private torsoGroup: THREE.Group;
   private backpack: THREE.Group;
+  private scarfCollar: THREE.Mesh;
+  private scarfMesh: THREE.Mesh;
+  private scarfGeo: THREE.BufferGeometry;
+  private scarfPosAttr: THREE.BufferAttribute;
+  private scarfColorAttr: THREE.BufferAttribute;
+
   private leftUpperArm: LimbSegment;
   private leftForearm: LimbSegment;
   private rightUpperArm: LimbSegment;
@@ -71,10 +112,12 @@ export class AvatarRig {
   private leftShin: LimbSegment;
   private rightThigh: LimbSegment;
   private rightShin: LimbSegment;
+  private leftHandGroup: THREE.Group;
+  private rightHandGroup: THREE.Group;
   private leftHandSphere: THREE.Mesh;
   private rightHandSphere: THREE.Mesh;
-  private leftBoot: THREE.Mesh;
-  private rightBoot: THREE.Mesh;
+  private leftBoot: THREE.Group;
+  private rightBoot: THREE.Group;
 
   // Reusable scratch math objects (zero per-frame GC allocations)
   private tmpA = new THREE.Vector3();
@@ -100,41 +143,50 @@ export class AvatarRig {
   private pLAk = new THREE.Vector3();
   private pRAk = new THREE.Vector3();
 
+  // Materials
   private shirtMat: THREE.MeshStandardMaterial;
   private pantsMat: THREE.MeshStandardMaterial;
   private accentMat: THREE.MeshStandardMaterial;
   private skinMat: THREE.MeshStandardMaterial;
   private hairMat: THREE.MeshStandardMaterial;
   private glowAccentMat: THREE.MeshStandardMaterial;
-  private bootMat: THREE.MeshStandardMaterial;
+  private leatherMat: THREE.MeshStandardMaterial;
+  private bootSoleMat: THREE.MeshStandardMaterial;
+  private scarfMat: THREE.MeshStandardMaterial;
+  private lensMat: THREE.MeshStandardMaterial;
+  private eyeWhiteMat: THREE.MeshStandardMaterial;
+  private eyeDarkMat: THREE.MeshStandardMaterial;
 
   private baseShirtColor = new THREE.Color();
   private baseAccentColor = new THREE.Color();
   private hitEmissiveColor = new THREE.Color('#ff3b30');
   private celebrateEmissiveColor = new THREE.Color('#facc15');
-  private tmpColor = new THREE.Color();
+  private tmpColorA = new THREE.Color();
+  private tmpColorB = new THREE.Color();
+  private tmpColorGold = new THREE.Color('#fde047');
 
   constructor(
     preset: AvatarPreset,
-    opacityOrOptions: number | AvatarRigOptions = 0.82
+    opacityOrOptions: number | AvatarRigOptions = 0.86
   ) {
     const opts: AvatarRigOptions =
       typeof opacityOrOptions === 'number'
         ? { opacity: opacityOrOptions }
         : opacityOrOptions ?? {};
 
-    const opacity = opts.opacity ?? 0.82;
+    const opacity = opts.opacity ?? 0.86;
     this.mode = opts.mode ?? 'rail-cart';
     const castShadow = opts.castShadow ?? false;
     const isTransparent = opacity < 0.98;
 
     const makeMat = (
       color: string,
-      roughness = 0.42,
-      metalness = 0.1,
-      emissiveIntensity = 0.08
-    ) =>
-      new THREE.MeshStandardMaterial({
+      roughness = 0.5,
+      metalness = 0.08,
+      emissiveIntensity = 0.06,
+      rimStrength = 0.3
+    ) => {
+      const m = new THREE.MeshStandardMaterial({
         color,
         emissive: color,
         emissiveIntensity,
@@ -142,104 +194,327 @@ export class AvatarRig {
         metalness,
         transparent: isTransparent,
         opacity,
-        depthWrite: opacity > 0.9,
+        depthWrite: opacity > 0.88,
       });
+      if (rimStrength > 0) {
+        applyWarmFresnelRim(m, rimStrength);
+      }
+      return m;
+    };
 
-    this.shirtMat = makeMat(preset.shirtColor, 0.38, 0.12, 0.12);
-    this.pantsMat = makeMat(preset.pantsColor, 0.52, 0.08, 0.04);
-    this.accentMat = makeMat(preset.accentColor, 0.3, 0.22, 0.18);
-    this.skinMat = makeMat(preset.skinColor, 0.48, 0.04, 0.04);
-    this.hairMat = makeMat(preset.hairColor, 0.56, 0.08, 0.03);
+    this.shirtMat = makeMat(preset.shirtColor, 0.56, 0.06, 0.09, 0.34);
+    this.pantsMat = makeMat(preset.pantsColor, 0.65, 0.05, 0.03, 0.24);
+    this.accentMat = makeMat(preset.accentColor, 0.36, 0.2, 0.14, 0.28);
+    this.skinMat = makeMat(preset.skinColor, 0.52, 0.02, 0.04, 0.22);
+    this.hairMat = makeMat(preset.hairColor, 0.58, 0.08, 0.03, 0.38);
+    this.leatherMat = makeMat('#6b3f24', 0.62, 0.12, 0.03, 0.25);
+    this.bootSoleMat = makeMat('#1e293b', 0.52, 0.18, 0.02, 0.12);
+
     this.glowAccentMat = new THREE.MeshStandardMaterial({
       color: preset.accentColor,
       emissive: preset.accentColor,
-      emissiveIntensity: 0.95,
-      roughness: 0.22,
-      metalness: 0.25,
+      emissiveIntensity: 1.05,
+      roughness: 0.2,
+      metalness: 0.28,
       transparent: isTransparent,
-      opacity: Math.min(1, opacity + 0.12),
-      depthWrite: opacity > 0.9,
+      opacity: Math.min(1, opacity + 0.1),
+      depthWrite: opacity > 0.88,
     });
-    this.bootMat = makeMat('#1e293b', 0.45, 0.2, 0.04);
+
+    this.lensMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.55,
+      roughness: 0.12,
+      metalness: 0.72,
+      transparent: isTransparent,
+      opacity: Math.min(1, opacity + 0.1),
+    });
+
+    this.eyeWhiteMat = makeMat('#f8fafc', 0.25, 0.02, 0.08, 0);
+    this.eyeDarkMat = makeMat('#0f172a', 0.2, 0.05, 0.0, 0);
+
+    this.scarfMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+      transparent: isTransparent,
+      opacity: Math.min(1, opacity + 0.08),
+      depthWrite: opacity > 0.88,
+    });
+    applyWarmFresnelRim(this.scarfMat, 0.42);
 
     this.baseShirtColor.set(preset.shirtColor);
     this.baseAccentColor.set(preset.accentColor);
 
     this.group.add(this.proceduralRoot);
 
-    // Head + hair + glowing adventure headband + sporty goggles
+    // --- HEAD, EXPRESSIVE FACE, LAYERED HAIR & ACCESSORIES ---
     this.head = new THREE.Group();
     const headMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.16, 18, 16),
+      new THREE.SphereGeometry(0.158, 20, 18),
       this.skinMat
     );
+    headMesh.scale.set(0.96, 1.04, 0.98);
     headMesh.castShadow = castShadow;
     this.head.add(headMesh);
 
+    // Subtle nose + ears
+    const noseMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 8, 8),
+      this.skinMat
+    );
+    noseMesh.position.set(0, -0.008, -0.155);
+    this.head.add(noseMesh);
+
+    const earGeo = new THREE.SphereGeometry(0.032, 8, 8);
+    const lEar = new THREE.Mesh(earGeo, this.skinMat);
+    lEar.position.set(-0.15, -0.005, 0.01);
+    lEar.scale.set(0.55, 1.0, 0.8);
+    const rEar = new THREE.Mesh(earGeo, this.skinMat);
+    rEar.position.set(0.15, -0.005, 0.01);
+    rEar.scale.set(0.55, 1.0, 0.8);
+    this.head.add(lEar, rEar);
+
+    // Expressive stylized eyes & brows (on front -Z face)
+    const eyeScleraGeo = new THREE.SphereGeometry(0.028, 10, 10);
+    const irisGeo = new THREE.SphereGeometry(0.017, 10, 10);
+    const catchlightGeo = new THREE.SphereGeometry(0.006, 6, 6);
+    const browGeo = new THREE.BoxGeometry(0.048, 0.012, 0.014);
+
+    for (const side of [-1, 1]) {
+      const sclera = new THREE.Mesh(eyeScleraGeo, this.eyeWhiteMat);
+      sclera.position.set(side * 0.056, 0.016, -0.132);
+      sclera.scale.set(1.0, 1.15, 0.55);
+      this.head.add(sclera);
+
+      const iris = new THREE.Mesh(irisGeo, this.eyeDarkMat);
+      iris.position.set(side * 0.056, 0.016, -0.145);
+      iris.scale.set(1.0, 1.15, 0.55);
+      this.head.add(iris);
+
+      const catchlight = new THREE.Mesh(catchlightGeo, this.eyeWhiteMat);
+      catchlight.position.set(side * 0.056 + 0.007, 0.025, -0.152);
+      this.head.add(catchlight);
+
+      const brow = new THREE.Mesh(browGeo, this.hairMat);
+      brow.position.set(side * 0.058, 0.054, -0.136);
+      brow.rotation.z = side * -0.12;
+      this.head.add(brow);
+    }
+
+    // Layered windswept hair crown + back & side tufts
     const hairCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.169, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      new THREE.SphereGeometry(0.168, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
       this.hairMat
     );
-    hairCap.position.y = 0.016;
+    hairCap.position.set(0, 0.018, 0.01);
     hairCap.castShadow = castShadow;
     this.head.add(hairCap);
 
-    const headband = new THREE.Mesh(
-      new THREE.TorusGeometry(0.16, 0.022, 8, 24),
-      this.glowAccentMat
-    );
-    headband.rotation.x = Math.PI / 2;
-    headband.position.y = 0.045;
-    this.head.add(headband);
+    const tuftGeo = new THREE.ConeGeometry(0.055, 0.14, 7);
+    const tuftSpecs: [number, number, number, number, number, number][] = [
+      [0, 0.04, 0.16, 1.15, 0, 0],
+      [-0.085, 0.02, 0.14, 1.05, 0, 0.45],
+      [0.085, 0.02, 0.14, 1.05, 0, -0.45],
+      [-0.12, 0.09, 0.04, 0.3, 0, 0.95],
+      [0.12, 0.09, 0.04, 0.3, 0, -0.95],
+      [0.03, 0.155, -0.05, -0.55, 0, -0.25],
+    ];
+    for (const [x, y, z, rx, ry, rz] of tuftSpecs) {
+      const tuft = new THREE.Mesh(tuftGeo, this.hairMat);
+      tuft.position.set(x, y, z);
+      tuft.rotation.set(rx, ry, rz);
+      tuft.castShadow = castShadow;
+      this.head.add(tuft);
+    }
 
-    // Subtle rim-highlight visor on front (-Z)
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.06, 0.05),
-      this.bootMat
+    // Per-preset accessories
+    this.accessoryGroups = {
+      goggles: this.buildGogglesAccessory(),
+      headband: this.buildHeadbandAccessory(),
+      visor: this.buildVisorAccessory(),
+      cap: this.buildCapAccessory(),
+    };
+    this.head.add(
+      this.accessoryGroups.goggles,
+      this.accessoryGroups.headband,
+      this.accessoryGroups.visor,
+      this.accessoryGroups.cap
     );
-    visor.position.set(0, 0.02, -0.145);
-    this.head.add(visor);
+    this.setActiveAccessory(preset.accessory ?? 'goggles');
     this.proceduralRoot.add(this.head);
 
-    // Torso + waist belt
-    this.torso = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.17, 0.32, 8, 16),
+    // --- LAYERED HERO TORSO & TUNIC ---
+    this.torsoGroup = new THREE.Group();
+    const chestMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.168, 0.3, 10, 18),
       this.shirtMat
     );
-    this.torso.castShadow = castShadow;
-    this.proceduralRoot.add(this.torso);
+    chestMesh.scale.set(1.06, 1.0, 0.86);
+    chestMesh.castShadow = castShadow;
+    this.torsoGroup.add(chestMesh);
 
-    this.belt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.176, 0.176, 0.055, 16),
+    // Flared adventurer tunic hem
+    const tunicHem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.165, 0.215, 0.15, 16),
+      this.shirtMat
+    );
+    tunicHem.position.y = -0.21;
+    tunicHem.scale.set(1.04, 1.0, 0.88);
+    tunicHem.castShadow = castShadow;
+    this.torsoGroup.add(tunicHem);
+
+    // Hem accent trim
+    const hemTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.195, 0.015, 8, 22),
       this.accentMat
     );
-    this.proceduralRoot.add(this.belt);
+    hemTrim.rotation.x = Math.PI / 2;
+    hemTrim.position.y = -0.275;
+    hemTrim.scale.set(1.04, 0.88, 1);
+    this.torsoGroup.add(hemTrim);
 
-    // Adventure backpack (facing camera since avatar is viewed from behind!)
+    // Shoulder pads
+    const shoulderPadGeo = new THREE.SphereGeometry(0.088, 12, 10);
+    for (const side of [-1, 1]) {
+      const pad = new THREE.Mesh(shoulderPadGeo, this.accentMat);
+      pad.position.set(side * 0.2, 0.16, 0);
+      pad.scale.set(1.05, 0.72, 0.92);
+      pad.castShadow = castShadow;
+      this.torsoGroup.add(pad);
+    }
+
+    // Utility belt + brass buckle + side pouch
+    const belt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.182, 0.055, 18),
+      this.leatherMat
+    );
+    belt.position.y = -0.125;
+    belt.scale.set(1.05, 1, 0.88);
+    this.torsoGroup.add(belt);
+
+    const buckle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.068, 0.052, 0.03),
+      this.glowAccentMat
+    );
+    buckle.position.set(0, -0.125, -0.155);
+    this.torsoGroup.add(buckle);
+
+    const sidePouch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.065, 0.085, 0.085),
+      this.leatherMat
+    );
+    sidePouch.position.set(0.19, -0.145, 0.02);
+    this.torsoGroup.add(sidePouch);
+
+    // Scarf neck collar
+    this.scarfCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.142, 0.044, 10, 22),
+      this.scarfMat
+    );
+    this.scarfCollar.rotation.x = Math.PI / 2;
+    this.scarfCollar.position.set(0, 0.245, 0.005);
+    this.torsoGroup.add(this.scarfCollar);
+
+    this.proceduralRoot.add(this.torsoGroup);
+
+    // --- SCULPTED EXPEDITION BACKPACK (prominent from behind!) ---
     this.backpack = new THREE.Group();
     const packBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 0.3, 0.14),
-      this.accentMat
+      new THREE.BoxGeometry(0.25, 0.31, 0.14),
+      this.leatherMat
     );
     packBody.castShadow = castShadow;
     this.backpack.add(packBody);
 
-    const packStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.05, 0.025),
+    const packFlap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.095, 0.155),
+      this.accentMat
+    );
+    packFlap.position.set(0, 0.11, 0.005);
+    this.backpack.add(packFlap);
+
+    // Top bedroll cylinder
+    const bedroll = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.048, 0.27, 12),
+      this.shirtMat
+    );
+    bedroll.rotation.z = Math.PI / 2;
+    bedroll.position.set(0, 0.185, 0.01);
+    bedroll.castShadow = castShadow;
+    this.backpack.add(bedroll);
+
+    // Glowing compass / beacon emblem on back
+    const beaconRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.042, 0.01, 8, 18),
       this.glowAccentMat
     );
-    packStripe.position.set(0, 0.05, 0.072);
-    this.backpack.add(packStripe);
+    beaconRing.position.set(0, 0.02, 0.075);
+    this.backpack.add(beaconRing);
+
+    const beaconCore = new THREE.Mesh(
+      new THREE.CircleGeometry(0.03, 14),
+      this.lensMat
+    );
+    beaconCore.position.set(0, 0.02, 0.076);
+    this.backpack.add(beaconCore);
+
+    // Twin leather backpack straps + lower pocket
+    const strapGeo = new THREE.BoxGeometry(0.042, 0.28, 0.03);
+    for (const side of [-1, 1]) {
+      const strap = new THREE.Mesh(strapGeo, this.leatherMat);
+      strap.position.set(side * 0.085, 0.02, -0.078);
+      this.backpack.add(strap);
+    }
 
     const packPocket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.2, 0.11, 0.05),
+      new THREE.BoxGeometry(0.21, 0.11, 0.055),
       this.pantsMat
     );
-    packPocket.position.set(0, -0.07, 0.075);
+    packPocket.position.set(0, -0.085, 0.08);
     this.backpack.add(packPocket);
+
     this.proceduralRoot.add(this.backpack);
 
-    // Limb factory
+    // --- MULTI-SEGMENT WIND-DRIVEN RIBBON SCARF ---
+    const vertCount = (SCARF_SEGMENTS + 1) * (SCARF_COLS + 1);
+    const positions = new Float32Array(vertCount * 3);
+    const colors = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+
+    for (let i = 0; i < SCARF_SEGMENTS; i++) {
+      for (let k = 0; k < SCARF_COLS; k++) {
+        const j = i * (SCARF_COLS + 1) + k;
+        indices.push(
+          j,
+          j + 1,
+          j + SCARF_COLS + 1,
+          j + 1,
+          j + SCARF_COLS + 2,
+          j + SCARF_COLS + 1
+        );
+      }
+    }
+
+    this.scarfPosAttr = new THREE.BufferAttribute(positions, 3);
+    this.scarfPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.scarfColorAttr = new THREE.BufferAttribute(colors, 3);
+
+    this.scarfGeo = new THREE.BufferGeometry();
+    this.scarfGeo.setAttribute('position', this.scarfPosAttr);
+    this.scarfGeo.setAttribute('color', this.scarfColorAttr);
+    this.scarfGeo.setIndex(indices);
+
+    this.scarfMesh = new THREE.Mesh(this.scarfGeo, this.scarfMat);
+    this.scarfMesh.frustumCulled = false;
+    this.scarfMesh.castShadow = castShadow;
+    this.proceduralRoot.add(this.scarfMesh);
+
+    this.updateScarfColors(preset.scarfColor ?? preset.accentColor);
+
+    // --- ARTICULATED LIMBS ---
     const makeLimb = (radius: number, mat: THREE.Material): LimbSegment => {
       const mesh = new THREE.Mesh(
         new THREE.CapsuleGeometry(radius, 1, 6, 12),
@@ -251,28 +526,303 @@ export class AvatarRig {
     };
 
     this.leftUpperArm = makeLimb(0.062, this.shirtMat);
-    this.leftForearm = makeLimb(0.052, this.skinMat);
+    this.leftForearm = makeLimb(0.05, this.skinMat);
     this.rightUpperArm = makeLimb(0.062, this.shirtMat);
-    this.rightForearm = makeLimb(0.052, this.skinMat);
+    this.rightForearm = makeLimb(0.05, this.skinMat);
 
     this.leftThigh = makeLimb(0.082, this.pantsMat);
-    this.leftShin = makeLimb(0.068, this.pantsMat);
+    this.leftShin = makeLimb(0.066, this.pantsMat);
     this.rightThigh = makeLimb(0.082, this.pantsMat);
-    this.rightShin = makeLimb(0.068, this.pantsMat);
+    this.rightShin = makeLimb(0.066, this.pantsMat);
 
-    // Glowing wrist/hand indicators for pin/ring collection feedback
-    const handGeo = new THREE.SphereGeometry(0.078, 12, 12);
-    this.leftHandSphere = new THREE.Mesh(handGeo, this.glowAccentMat);
-    this.rightHandSphere = new THREE.Mesh(handGeo, this.glowAccentMat);
-    this.proceduralRoot.add(this.leftHandSphere, this.rightHandSphere);
+    // Articulated explorer gloves with glowing wrist rings
+    const makeHand = () => {
+      const g = new THREE.Group();
+      const palm = new THREE.Mesh(
+        new THREE.SphereGeometry(0.068, 12, 12),
+        this.leatherMat
+      );
+      const wristGlow = new THREE.Mesh(
+        new THREE.TorusGeometry(0.058, 0.018, 8, 16),
+        this.glowAccentMat
+      );
+      wristGlow.rotation.x = Math.PI / 2;
+      wristGlow.position.y = 0.045;
+      g.add(palm, wristGlow);
+      this.proceduralRoot.add(g);
+      return { group: g, palm };
+    };
 
-    // Boots
-    const bootGeo = new THREE.BoxGeometry(0.11, 0.085, 0.21);
-    this.leftBoot = new THREE.Mesh(bootGeo, this.bootMat);
-    this.rightBoot = new THREE.Mesh(bootGeo, this.bootMat);
-    this.leftBoot.castShadow = castShadow;
-    this.rightBoot.castShadow = castShadow;
-    this.proceduralRoot.add(this.leftBoot, this.rightBoot);
+    const lHand = makeHand();
+    const rHand = makeHand();
+    this.leftHandGroup = lHand.group;
+    this.rightHandGroup = rHand.group;
+    this.leftHandSphere = lHand.palm;
+    this.rightHandSphere = rHand.palm;
+
+    // Two-tone hiking boots with dark sole + rolled cuff
+    const makeBoot = () => {
+      const g = new THREE.Group();
+      const upper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.115, 0.082, 0.21),
+        this.leatherMat
+      );
+      upper.position.set(0, 0.02, -0.02);
+      upper.castShadow = castShadow;
+
+      const sole = new THREE.Mesh(
+        new THREE.BoxGeometry(0.122, 0.032, 0.225),
+        this.bootSoleMat
+      );
+      sole.position.set(0, -0.032, -0.022);
+
+      const cuff = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.068, 0.064, 0.045, 12),
+        this.accentMat
+      );
+      cuff.position.set(0, 0.068, 0.025);
+
+      g.add(upper, sole, cuff);
+      this.proceduralRoot.add(g);
+      return g;
+    };
+
+    this.leftBoot = makeBoot();
+    this.rightBoot = makeBoot();
+  }
+
+  private buildGogglesAccessory(): THREE.Group {
+    const g = new THREE.Group();
+    const strap = new THREE.Mesh(
+      new THREE.TorusGeometry(0.164, 0.016, 8, 24),
+      this.leatherMat
+    );
+    strap.rotation.x = Math.PI / 2;
+    strap.position.y = 0.068;
+    g.add(strap);
+
+    const rimGeo = new THREE.TorusGeometry(0.046, 0.012, 8, 18);
+    const lensGeo = new THREE.CircleGeometry(0.038, 16);
+    for (const side of [-1, 1]) {
+      const rim = new THREE.Mesh(rimGeo, this.accentMat);
+      rim.position.set(side * 0.056, 0.078, -0.148);
+      rim.rotation.y = side * -0.18;
+      g.add(rim);
+
+      const lens = new THREE.Mesh(lensGeo, this.lensMat);
+      lens.position.set(side * 0.056, 0.078, -0.152);
+      lens.rotation.y = Math.PI + side * -0.18;
+      g.add(lens);
+    }
+    return g;
+  }
+
+  private buildHeadbandAccessory(): THREE.Group {
+    const g = new THREE.Group();
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.163, 0.024, 8, 24),
+      this.glowAccentMat
+    );
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.052;
+    g.add(band);
+
+    const emblem = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 0.034, 0.018),
+      this.accentMat
+    );
+    emblem.position.set(0, 0.054, -0.164);
+    g.add(emblem);
+
+    // Trailing cloth knot & tails on back (+Z)
+    const tails = new THREE.Group();
+    tails.position.set(0, 0.048, 0.166);
+    const knot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.026, 8, 8),
+      this.glowAccentMat
+    );
+    tails.add(knot);
+
+    const tailGeo = new THREE.BoxGeometry(0.032, 0.16, 0.012);
+    const leftTail = new THREE.Mesh(tailGeo, this.glowAccentMat);
+    leftTail.position.set(-0.024, -0.07, 0.03);
+    leftTail.rotation.set(0.35, 0, 0.22);
+    const rightTail = new THREE.Mesh(tailGeo, this.glowAccentMat);
+    rightTail.position.set(0.024, -0.085, 0.04);
+    rightTail.rotation.set(0.45, 0, -0.2);
+    tails.add(leftTail, rightTail);
+    g.add(tails);
+    this.headbandTails = tails;
+    return g;
+  }
+
+  private buildVisorAccessory(): THREE.Group {
+    const g = new THREE.Group();
+    const visorBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.168, 0.168, 0.058, 20, 1, true, Math.PI * 0.65, Math.PI * 0.7),
+      this.lensMat
+    );
+    visorBand.position.set(0, 0.024, 0.004);
+    g.add(visorBand);
+
+    const frame = new THREE.Mesh(
+      new THREE.TorusGeometry(0.164, 0.013, 8, 24),
+      this.bootSoleMat
+    );
+    frame.rotation.x = Math.PI / 2;
+    frame.position.y = 0.045;
+    g.add(frame);
+
+    const nodeGeo = new THREE.SphereGeometry(0.022, 8, 8);
+    for (const side of [-1, 1]) {
+      const node = new THREE.Mesh(nodeGeo, this.glowAccentMat);
+      node.position.set(side * 0.164, 0.032, 0);
+      g.add(node);
+    }
+    return g;
+  }
+
+  private buildCapAccessory(): THREE.Group {
+    const g = new THREE.Group();
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.172, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      this.accentMat
+    );
+    dome.position.set(0, 0.045, 0.005);
+    g.add(dome);
+
+    const brim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.18, 0.018, 16, 1, false, Math.PI * 0.72, Math.PI * 0.56),
+      this.bootSoleMat
+    );
+    brim.position.set(0, 0.052, -0.065);
+    brim.rotation.x = 0.12;
+    g.add(brim);
+
+    const badge = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.024, 0),
+      this.glowAccentMat
+    );
+    badge.position.set(0, 0.11, -0.155);
+    g.add(badge);
+    return g;
+  }
+
+  private setActiveAccessory(kind: AccessoryKind): void {
+    (Object.keys(this.accessoryGroups) as AccessoryKind[]).forEach((k) => {
+      this.accessoryGroups[k].visible = k === kind;
+    });
+  }
+
+  private updateScarfColors(scarfHex: string): void {
+    this.tmpColorA.set(scarfHex);
+    this.tmpColorB.copy(this.tmpColorA).offsetHSL(0, 0.05, 0.12);
+
+    const arr = this.scarfColorAttr.array as Float32Array;
+    for (let i = 0; i <= SCARF_SEGMENTS; i++) {
+      const isStripe = i === SCARF_SEGMENTS - 3 || i === SCARF_SEGMENTS - 2;
+      for (let k = 0; k <= SCARF_COLS; k++) {
+        const j = (i * (SCARF_COLS + 1) + k) * 3;
+        const c = isStripe
+          ? this.tmpColorGold
+          : k === 0 || k === SCARF_COLS
+            ? this.tmpColorB
+            : this.tmpColorA;
+        arr[j] = c.r;
+        arr[j + 1] = c.g;
+        arr[j + 2] = c.b;
+      }
+    }
+    this.scarfColorAttr.needsUpdate = true;
+
+    // Also tint the scarf collar mesh via vertex-less fallback color? Wait: scarfMat uses vertexColors!
+    // Give scarfCollar its own vertex color buffer so it matches scarfHex cleanly.
+    const collarGeo = this.scarfCollar.geometry;
+    const count = collarGeo.attributes.position.count;
+    let collarColor = collarGeo.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (!collarColor) {
+      collarColor = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+      collarGeo.setAttribute('color', collarColor);
+    }
+    const cArr = collarColor.array as Float32Array;
+    for (let i = 0; i < count; i++) {
+      cArr[i * 3] = this.tmpColorA.r;
+      cArr[i * 3 + 1] = this.tmpColorA.g;
+      cArr[i * 3 + 2] = this.tmpColorA.b;
+    }
+    collarColor.needsUpdate = true;
+  }
+
+  private updateScarfRibbon(dt: number, duckAmount: number): void {
+    const windLerp = Math.min(1, dt * 6);
+    this.currentWindSpeed += (this.targetWindSpeed - this.currentWindSpeed) * windLerp;
+
+    const speed = Math.max(0.35, this.currentWindSpeed);
+    const t = this.animTime * (1.35 + speed * 1.35);
+    const waveFreq = 5.0;
+    // Heroic 1.05m..1.42m flowing scarf streaming cleanly backward (+Z) behind the backpack
+    const length = 1.05 + speed * 0.32;
+    const whipX = -this.currentLean * 0.42 - this.currentRoll * 0.48;
+    const dropLift = Math.max(-0.18, Math.min(0.45, -this.verticalVel * 0.085));
+
+    // Anchor cleanly behind the neck collar and just over the backpack bedroll (zero clipping!)
+    this.tmpOffset.set(0.03, 0.25, 0.20).applyQuaternion(this.torsoGroup.quaternion);
+    const ax = this.torsoGroup.position.x + this.tmpOffset.x;
+    const ay = this.torsoGroup.position.y + this.tmpOffset.y;
+    const az = this.torsoGroup.position.z + this.tmpOffset.z;
+
+    const posArr = this.scarfPosAttr.array as Float32Array;
+
+    for (let i = 0; i <= SCARF_SEGMENTS; i++) {
+      const s = i / SCARF_SEGMENTS;
+      const s2 = s * s;
+      const wave = waveFreq * t - 6.2 * s;
+      const swayX = (0.065 + 0.05 * speed) * s * Math.sin(wave * 0.85);
+      const waveY = (0.06 + 0.04 * speed) * s * Math.sin(wave * 1.15);
+      const twist = 0.38 * Math.sin(wave * 0.78) + 0.18 * Math.cos(2.8 * t - 4.2 * s);
+
+      // Smooth arch right over the backpack top, then graceful wind-swept stream backward
+      const clearPackArc = Math.sin(Math.min(1, s * 2.4) * Math.PI) * 0.085;
+
+      const cx =
+        ax +
+        s * 0.06 +
+        s2 * whipX +
+        swayX;
+      const cy =
+        ay +
+        clearPackArc +
+        s * (-0.08 + 0.07 * speed + dropLift + duckAmount * 0.12) +
+        waveY;
+      const cz =
+        az +
+        s * length +
+        0.035 * s * Math.cos(wave * 0.7);
+
+      const halfWidth = 0.064 + 0.034 * Math.sin(Math.PI * s);
+
+      for (let k = 0; k <= SCARF_COLS; k++) {
+        const v = (k / SCARF_COLS) * 2 - 1; // -1..+1
+        const edge = v * halfWidth;
+        const notch =
+          i >= SCARF_SEGMENTS - 2
+            ? (1 - Math.abs(v)) * (i - SCARF_SEGMENTS + 2) * 0.045
+            : 0;
+
+        const idx = (i * (SCARF_COLS + 1) + k) * 3;
+        posArr[idx] = cx + edge * Math.cos(twist);
+        posArr[idx + 1] = cy + edge * Math.sin(twist);
+        posArr[idx + 2] = cz - notch;
+      }
+    }
+
+    this.scarfPosAttr.needsUpdate = true;
+    this.scarfGeo.computeVertexNormals();
+
+    if (this.headbandTails && this.accessoryGroups.headband.visible) {
+      this.headbandTails.rotation.x = 0.25 + speed * 0.6 + Math.sin(t * 4.2) * 0.18;
+      this.headbandTails.rotation.z = whipX * 0.5;
+    }
   }
 
   public applyPreset(preset: AvatarPreset): void {
@@ -291,6 +841,9 @@ export class AvatarRig {
     this.skinMat.emissive.set(preset.skinColor);
     this.hairMat.color.set(preset.hairColor);
     this.hairMat.emissive.set(preset.hairColor);
+
+    this.updateScarfColors(preset.scarfColor ?? preset.accentColor);
+    this.setActiveAccessory(preset.accessory ?? 'goggles');
   }
 
   public setMode(mode: AvatarMode): void {
@@ -299,6 +852,10 @@ export class AvatarRig {
 
   public getMode(): AvatarMode {
     return this.mode;
+  }
+
+  public setWindSpeed(speedNorm: number): void {
+    this.targetWindSpeed = Math.max(0, Math.min(1.5, speedNorm));
   }
 
   public setTilt(rollRad: number, pitchRad = 0): void {
@@ -319,7 +876,7 @@ export class AvatarRig {
 
   /**
    * Optional hook for attaching a future VRM avatar adapter (`@pixiv/three-vrm`).
-   * Passing `null` restores the built-in procedural arcade avatar.
+   * Passing `null` restores the built-in procedural hero avatar.
    */
   public attachVrmAdapter(adapter: VrmAvatarAdapter | null): void {
     if (this.vrmAdapter) {
@@ -368,7 +925,6 @@ export class AvatarRig {
     scale: number,
     out: THREE.Vector3
   ): THREE.Vector3 {
-    // Player is viewed from behind (looking down the canyon/river in -Z)
     const x = (lm.x - centerX) * scale;
     const y = Math.max(0.08, (baseY - lm.y) * scale);
     const z = Math.max(-0.35, Math.min(0.35, lm.z * scale * 0.35));
@@ -385,7 +941,6 @@ export class AvatarRig {
       this.celebrateTimer = Math.max(0, this.celebrateTimer - dt);
     }
 
-    // Smoothly interpolate roll/pitch tilt + hit wobble
     const lerpAlpha = Math.min(1, dt * 12);
     this.currentRoll += (this.targetRoll - this.currentRoll) * lerpAlpha;
     this.currentPitch += (this.targetPitch - this.currentPitch) * lerpAlpha;
@@ -394,8 +949,8 @@ export class AvatarRig {
     let recoilX = 0;
     if (this.hitTimer > 0) {
       const t = this.hitTimer / 0.55;
-      wobbleZ = Math.sin(t * Math.PI * 6) * 0.16 * t;
-      recoilX = -0.22 * t;
+      wobbleZ = Math.sin(t * Math.PI * 6) * 0.18 * t;
+      recoilX = -0.25 * t;
     }
 
     this.group.rotation.set(
@@ -404,52 +959,58 @@ export class AvatarRig {
       this.currentRoll + wobbleZ
     );
 
-    // Emissive visual feedback for hit / celebrate / armsSpread
     if (this.hitTimer > 0) {
       const flash = Math.sin((this.hitTimer / 0.55) * Math.PI * 5) * 0.5 + 0.5;
       this.shirtMat.emissive.copy(this.hitEmissiveColor);
       this.shirtMat.emissiveIntensity = 0.25 + flash * 0.95;
       this.glowAccentMat.emissive.copy(this.hitEmissiveColor);
-      this.glowAccentMat.emissiveIntensity = 1.4;
+      this.glowAccentMat.emissiveIntensity = 1.5;
     } else if (this.celebrateTimer > 0) {
       const pulse = Math.sin(this.animTime * 18) * 0.5 + 0.5;
       this.shirtMat.emissive.copy(this.baseShirtColor);
       this.shirtMat.emissiveIntensity = 0.18 + pulse * 0.25;
       this.glowAccentMat.emissive.copy(this.celebrateEmissiveColor);
-      this.glowAccentMat.emissiveIntensity = 1.2 + pulse * 0.8;
+      this.glowAccentMat.emissiveIntensity = 1.3 + pulse * 0.8;
     } else {
       this.shirtMat.emissive.copy(this.baseShirtColor);
-      this.shirtMat.emissiveIntensity = 0.12;
+      this.shirtMat.emissiveIntensity = 0.09;
       this.glowAccentMat.emissive.copy(this.baseAccentColor);
-      this.glowAccentMat.emissiveIntensity = armsSpread ? 1.55 : 0.95;
+      this.glowAccentMat.emissiveIntensity = armsSpread ? 1.65 : 1.05;
     }
 
     const handScale = armsSpread || this.celebrateTimer > 0 ? 1.24 : 1.0;
-    this.leftHandSphere.scale.setScalar(handScale);
-    this.rightHandSphere.scale.setScalar(handScale);
+    this.leftHandGroup.scale.setScalar(handScale);
+    this.rightHandGroup.scale.setScalar(handScale);
   }
 
   private applyProceduralPose(pose: PoseState): void {
     const isRaft = this.mode === 'raft';
-    const duck = pose.stance === 'ducking' ? Math.max(0.65, pose.duckAmount) : pose.duckAmount * 0.5;
-    const jump = pose.stance === 'jumping' ? Math.max(0.7, pose.jumpHeight) : 0;
+    const duck =
+      pose.stance === 'ducking'
+        ? Math.max(0.68, pose.duckAmount)
+        : pose.duckAmount * 0.5;
+    const jump =
+      pose.stance === 'jumping' ? Math.max(0.72, pose.jumpHeight) : 0;
     const lean = pose.leanX;
-    const celeb = this.celebrateTimer > 0 ? Math.sin((1 - this.celebrateTimer / 1.1) * Math.PI) : 0;
+    const celeb =
+      this.celebrateTimer > 0
+        ? Math.sin((1 - this.celebrateTimer / 1.1) * Math.PI)
+        : 0;
 
-    // Raft mode keeps a slightly lower, wider athletic surfer/rafter stance
     const stanceCrouch = (isRaft ? 0.11 : 0) + duck * 0.42;
-    const stanceWidth = isRaft ? 0.19 : 0.13;
-    const bob = isRaft ? Math.sin(this.animTime * 5.2) * 0.025 : Math.sin(this.animTime * 3.8) * 0.012;
+    const stanceWidth = isRaft ? 0.19 : 0.135;
+    const bob = isRaft
+      ? Math.sin(this.animTime * 5.2) * 0.024
+      : Math.sin(this.animTime * 3.8) * 0.012;
 
     const hipY = Math.max(0.45, 0.88 - stanceCrouch + bob + celeb * 0.08);
     const torsoTiltX = lean * 0.22;
-    const torsoForwardZ = -duck * 0.22 - (isRaft ? 0.05 : 0);
+    const torsoForwardZ = -duck * 0.24 - (isRaft ? 0.05 : 0);
     const shY = hipY + (0.46 - duck * 0.09);
 
-    // Ankles & knees (tuck slightly when jumping)
-    const ankleY = 0.08 + jump * 0.14;
-    const kneeBendZ = -0.05 - stanceCrouch * 0.35 - jump * 0.22;
-    const kneeY = (hipY + ankleY) * 0.52 + jump * 0.08;
+    const ankleY = 0.08 + jump * 0.15;
+    const kneeBendZ = -0.05 - stanceCrouch * 0.36 - jump * 0.24;
+    const kneeY = (hipY + ankleY) * 0.52 + jump * 0.09;
 
     this.pLAk.set(-stanceWidth, ankleY, 0.02);
     this.pRAk.set(stanceWidth, ankleY, 0.02);
@@ -461,45 +1022,67 @@ export class AvatarRig {
 
     this.pLSh.set(-0.22 + torsoTiltX, shY, torsoForwardZ);
     this.pRSh.set(0.22 + torsoTiltX, shY, torsoForwardZ);
-    this.pNose.set(torsoTiltX * 1.12, shY + 0.23 - duck * 0.05, torsoForwardZ - 0.03);
+    this.pNose.set(
+      torsoTiltX * 1.12,
+      shY + 0.23 - duck * 0.05,
+      torsoForwardZ - 0.03
+    );
 
-    // Dynamic balance arms (especially expressive in raft mode, jump, armsSpread, celebrate)
     const counterRoll = this.currentRoll + lean * 0.45;
     const spreadFactor = pose.armsSpread ? 1 : 0;
 
     if (celeb > 0.05) {
-      // Victory V-arms raised!
       const wave = Math.sin(this.animTime * 16) * 0.08;
       this.pLElb.set(-0.36 + torsoTiltX, shY + 0.16, torsoForwardZ - 0.04);
-      this.pLWri.set(-0.46 + torsoTiltX, shY + 0.44 + wave, torsoForwardZ - 0.08);
+      this.pLWri.set(-0.46 + torsoTiltX, shY + 0.45 + wave, torsoForwardZ - 0.08);
       this.pRElb.set(0.36 + torsoTiltX, shY + 0.16, torsoForwardZ - 0.04);
-      this.pRWri.set(0.46 + torsoTiltX, shY + 0.44 - wave, torsoForwardZ - 0.08);
+      this.pRWri.set(0.46 + torsoTiltX, shY + 0.45 - wave, torsoForwardZ - 0.08);
     } else if (spreadFactor > 0) {
-      // Wide collection reach
       this.pLElb.set(-0.46 + torsoTiltX, shY + 0.02, torsoForwardZ - 0.05);
       this.pLWri.set(-0.74 + torsoTiltX, shY + 0.08, torsoForwardZ - 0.08);
       this.pRElb.set(0.46 + torsoTiltX, shY + 0.02, torsoForwardZ - 0.05);
       this.pRWri.set(0.74 + torsoTiltX, shY + 0.08, torsoForwardZ - 0.08);
     } else if (jump > 0.2) {
-      // Crisp airborne jump arms
       this.pLElb.set(-0.38 + torsoTiltX, shY + 0.06, torsoForwardZ - 0.08);
-      this.pLWri.set(-0.48 + torsoTiltX, shY + 0.26, torsoForwardZ - 0.16);
+      this.pLWri.set(-0.5 + torsoTiltX, shY + 0.28, torsoForwardZ - 0.16);
       this.pRElb.set(0.38 + torsoTiltX, shY + 0.06, torsoForwardZ - 0.08);
-      this.pRWri.set(0.48 + torsoTiltX, shY + 0.26, torsoForwardZ - 0.16);
+      this.pRWri.set(0.5 + torsoTiltX, shY + 0.28, torsoForwardZ - 0.16);
     } else if (isRaft) {
-      // Counter-balancing surfer arms responding to raft tilt/lean
-      const leftLift = Math.max(-0.18, Math.min(0.28, -counterRoll * 0.35));
-      const rightLift = Math.max(-0.18, Math.min(0.28, counterRoll * 0.35));
-      this.pLElb.set(-0.38 + torsoTiltX, shY - 0.12 + leftLift * 0.6, torsoForwardZ - 0.05);
-      this.pLWri.set(-0.56 + torsoTiltX, shY - 0.14 + leftLift, torsoForwardZ - 0.12);
-      this.pRElb.set(0.38 + torsoTiltX, shY - 0.12 + rightLift * 0.6, torsoForwardZ - 0.05);
-      this.pRWri.set(0.56 + torsoTiltX, shY - 0.14 + rightLift, torsoForwardZ - 0.12);
+      const leftLift = Math.max(-0.18, Math.min(0.28, -counterRoll * 0.36));
+      const rightLift = Math.max(-0.18, Math.min(0.28, counterRoll * 0.36));
+      this.pLElb.set(
+        -0.38 + torsoTiltX,
+        shY - 0.11 + leftLift * 0.6,
+        torsoForwardZ - 0.05
+      );
+      this.pLWri.set(
+        -0.57 + torsoTiltX,
+        shY - 0.13 + leftLift,
+        torsoForwardZ - 0.12
+      );
+      this.pRElb.set(
+        0.38 + torsoTiltX,
+        shY - 0.11 + rightLift * 0.6,
+        torsoForwardZ - 0.05
+      );
+      this.pRWri.set(
+        0.57 + torsoTiltX,
+        shY - 0.13 + rightLift,
+        torsoForwardZ - 0.12
+      );
     } else {
-      // Rail-cart energetic stance
       this.pLElb.set(-0.33 + torsoTiltX, shY - 0.24, torsoForwardZ - 0.02);
-      this.pLWri.set(-0.38 + torsoTiltX, shY - 0.44 + duck * 0.18, torsoForwardZ - 0.1);
+      this.pLWri.set(
+        -0.38 + torsoTiltX,
+        shY - 0.44 + duck * 0.18,
+        torsoForwardZ - 0.1
+      );
       this.pRElb.set(0.33 + torsoTiltX, shY - 0.24, torsoForwardZ - 0.02);
-      this.pRWri.set(0.38 + torsoTiltX, shY - 0.44 + duck * 0.18, torsoForwardZ - 0.1);
+      this.pRWri.set(
+        0.38 + torsoTiltX,
+        shY - 0.44 + duck * 0.18,
+        torsoForwardZ - 0.1
+      );
     }
 
     this.applyJointPositions();
@@ -512,12 +1095,12 @@ export class AvatarRig {
     // Head
     this.head.position.set(
       this.pNose.x,
-      Math.max(midSh.y + 0.16, this.pNose.y),
+      Math.max(midSh.y + 0.17, this.pNose.y),
       this.pNose.z
     );
 
-    // Torso, Belt & Backpack
-    this.torso.position.addVectors(midSh, midHp).multiplyScalar(0.5);
+    // Torso Group & Backpack
+    this.torsoGroup.position.addVectors(midSh, midHp).multiplyScalar(0.5);
     this.tmpTorsoDir.subVectors(midSh, midHp);
     if (this.tmpTorsoDir.lengthSq() < 0.0001) {
       this.tmpTorsoDir.set(0, 1, 0);
@@ -525,22 +1108,19 @@ export class AvatarRig {
       this.tmpTorsoDir.normalize();
     }
     this.quat.setFromUnitVectors(this.upVec, this.tmpTorsoDir);
-    this.torso.quaternion.copy(this.quat);
+    this.torsoGroup.quaternion.copy(this.quat);
 
-    this.belt.position.lerpVectors(midHp, midSh, 0.22);
-    this.belt.quaternion.copy(this.quat);
-
-    this.tmpOffset.set(0, 0.03, 0.16).applyQuaternion(this.quat);
-    this.backpack.position.copy(this.torso.position).add(this.tmpOffset);
+    this.tmpOffset.set(0, 0.03, 0.165).applyQuaternion(this.quat);
+    this.backpack.position.copy(this.torsoGroup.position).add(this.tmpOffset);
     this.backpack.quaternion.copy(this.quat);
 
-    // Arms & Hands
+    // Arms & Gloves
     this.placeSegment(this.leftUpperArm, this.pLSh, this.pLElb);
     this.placeSegment(this.leftForearm, this.pLElb, this.pLWri);
     this.placeSegment(this.rightUpperArm, this.pRSh, this.pRElb);
     this.placeSegment(this.rightForearm, this.pRElb, this.pRWri);
-    this.leftHandSphere.position.copy(this.pLWri);
-    this.rightHandSphere.position.copy(this.pRWri);
+    this.leftHandGroup.position.copy(this.pLWri);
+    this.rightHandGroup.position.copy(this.pRWri);
 
     // Legs & Boots
     this.placeSegment(this.leftThigh, this.pLHp, this.pLKn);
@@ -548,8 +1128,29 @@ export class AvatarRig {
     this.placeSegment(this.rightThigh, this.pRHp, this.pRKn);
     this.placeSegment(this.rightShin, this.pRKn, this.pRAk);
 
-    this.leftBoot.position.set(this.pLAk.x, Math.max(0.05, this.pLAk.y - 0.02), this.pLAk.z - 0.04);
-    this.rightBoot.position.set(this.pRAk.x, Math.max(0.05, this.pRAk.y - 0.02), this.pRAk.z - 0.04);
+    this.leftBoot.position.set(
+      this.pLAk.x,
+      Math.max(0.055, this.pLAk.y - 0.02),
+      this.pLAk.z - 0.02
+    );
+    this.rightBoot.position.set(
+      this.pRAk.x,
+      Math.max(0.055, this.pRAk.y - 0.02),
+      this.pRAk.z - 0.02
+    );
+  }
+
+  private clampLimbLength(
+    parent: THREE.Vector3,
+    child: THREE.Vector3,
+    maxLength: number
+  ): void {
+    this.tmpDir.subVectors(child, parent);
+    const len = this.tmpDir.length();
+    if (len > maxLength && len > 0.0001) {
+      this.tmpDir.multiplyScalar(maxLength / len);
+      child.addVectors(parent, this.tmpDir);
+    }
   }
 
   public updateFromPose(
@@ -562,6 +1163,12 @@ export class AvatarRig {
     const baseY = this.mode === 'raft' ? 0.16 : 0.22;
     this.group.position.set(xOffset, baseY + jumpVisualY, 0);
 
+    // Track vertical velocity & lean for scarf physics
+    const rawVel = (jumpVisualY - this.prevJumpY) / safeDt;
+    this.verticalVel += (rawVel - this.verticalVel) * Math.min(1, safeDt * 10);
+    this.prevJumpY = jumpVisualY;
+    this.currentLean += (pose.leanX - this.currentLean) * Math.min(1, safeDt * 10);
+
     this.updateReactions(safeDt, pose.armsSpread);
 
     if (this.vrmAdapter) {
@@ -569,9 +1176,12 @@ export class AvatarRig {
       return;
     }
 
+    // In Demo Mode (or when no webcam skeleton is detected), use the crisp expressive
+    // procedural hero rig so mouse-cursor demo landmarks never stretch an arm across the body!
     const lms = pose.landmarks;
-    if (!pose.detected || lms.length < 29) {
+    if (pose.demoMode || !pose.detected || lms.length < 29) {
       this.applyProceduralPose(pose);
+      this.updateScarfRibbon(safeDt, pose.duckAmount);
       return;
     }
 
@@ -598,24 +1208,30 @@ export class AvatarRig {
     this.lmToLocal(lms[LM.LEFT_ANKLE], centerX, footY, scale, this.pLAk);
     this.lmToLocal(lms[LM.RIGHT_ANKLE], centerX, footY, scale, this.pRAk);
 
-    // Subtle raft knee-bend & counter-balance blend on top of live tracking
+    // Clamp anatomical limb lengths so noisy webcam frames never stretch limbs
+    this.clampLimbLength(this.pLSh, this.pLElb, 0.36);
+    this.clampLimbLength(this.pLElb, this.pLWri, 0.34);
+    this.clampLimbLength(this.pRSh, this.pRElb, 0.36);
+    this.clampLimbLength(this.pRElb, this.pRWri, 0.34);
+    this.clampLimbLength(this.pLHp, this.pLKn, 0.48);
+    this.clampLimbLength(this.pLKn, this.pLAk, 0.46);
+    this.clampLimbLength(this.pRHp, this.pRKn, 0.48);
+    this.clampLimbLength(this.pRKn, this.pRAk, 0.46);
+
     if (this.mode === 'raft') {
       const balanceBias = this.currentRoll * 0.14;
       this.pLWri.y += Math.max(-0.1, Math.min(0.14, -balanceBias));
       this.pRWri.y += Math.max(-0.1, Math.min(0.14, balanceBias));
     }
 
-    // Brief celebration lift overlay
     if (this.celebrateTimer > 0) {
       const lift = Math.sin((1 - this.celebrateTimer / 1.1) * Math.PI) * 0.25;
       this.pLWri.y += lift;
       this.pRWri.y += lift;
     }
 
-    // Keep tmpColor referenced so TS never flags unused if optimized
-    this.tmpColor.copy(this.baseShirtColor);
-
     this.applyJointPositions();
+    this.updateScarfRibbon(safeDt, pose.duckAmount);
   }
 
   public dispose(): void {

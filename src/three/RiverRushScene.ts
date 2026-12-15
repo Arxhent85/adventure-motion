@@ -5,16 +5,19 @@ import type {
   RunResult,
   TrackDifficulty,
 } from '../types/game';
-import { saveHighscore } from '../types/game';
+import { DIFFICULTY_SKY_MOOD, saveHighscore } from '../types/game';
 import {
   computeMedalFromThresholds,
-  type DifficultyTuning,
+  FAIR_DIFFICULTY_TUNING,
   type MiniGameScene,
   type MiniGameSceneOptions,
 } from './MiniGameScene';
 import { GraphicsPipeline } from './GraphicsPipeline';
 import { SkyEnvironment } from './SkyEnvironment';
-import { WaterSurface } from './WaterShader';
+import { WaterfallCurtain, WaterSurface } from './WaterShader';
+import { createPbrTextureSet, type PbrTextureSet } from './ProceduralTextures';
+import { CanyonTerrain } from './TerrainBuilder';
+import { FoliageField } from './FoliageAndProps';
 import { AvatarRig } from './AvatarRig';
 import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
@@ -35,8 +38,8 @@ interface RiverFeature {
   z: number;
   hitRadius: number;
   resolved: boolean;
-  /** Optional waterfall curtain mesh for scrolling UV/shimmer animation */
-  curtainMesh?: THREE.Mesh;
+  /** Animated cascading WaterfallCurtain instance for waterfall drops */
+  waterfallCurtain?: WaterfallCurtain;
 }
 
 interface RiverCollectible {
@@ -47,17 +50,6 @@ interface RiverCollectible {
   z: number;
   collected: boolean;
   magnetized: boolean;
-}
-
-interface ScenerySlot {
-  side: -1 | 1;
-  offsetX: number;
-  y: number;
-  z: number;
-  scaleX: number;
-  scaleY: number;
-  scaleZ: number;
-  rotY: number;
 }
 
 interface PooledParticle {
@@ -76,50 +68,16 @@ interface PooledParticle {
 }
 
 const RIVER_HALF_WIDTH = 4.25;
-const RIVER_SCROLL_SPAN = 220;
-const CLIFF_COUNT = 72;
-const TREE_COUNT = 104;
-const BANK_BOULDER_COUNT = 76;
 const SPRAY_POOL_SIZE = 260;
 const SPARK_POOL_SIZE = 150;
 const ENDLESS_MAX_HITS = 3;
 
-const DIFFICULTY_TUNING: Record<TrackDifficulty, DifficultyTuning> = {
-  basic: {
-    durationSec: 65,
-    baseSpeed: 17,
-    maxSpeed: 27,
-    spawnIntervalZ: 23,
-    medalThresholds: [900, 1800, 3000, 4400],
-  },
-  intermediate: {
-    durationSec: 80,
-    baseSpeed: 21,
-    maxSpeed: 33,
-    spawnIntervalZ: 20,
-    medalThresholds: [1400, 2700, 4200, 6000],
-  },
-  advanced: {
-    durationSec: 95,
-    baseSpeed: 25,
-    maxSpeed: 40,
-    spawnIntervalZ: 17.5,
-    medalThresholds: [1900, 3600, 5600, 7800],
-  },
-  endless: {
-    durationSec: 9999,
-    baseSpeed: 20,
-    maxSpeed: 45,
-    spawnIntervalZ: 19,
-    medalThresholds: [1200, 2600, 4600, 7200],
-  },
-};
-
 /**
- * River Rush — Wildwasser-Rafting 3D Mini-Game Scene.
- * Winding tropical canyon river, detailed inflatable raft with live 3D avatar,
- * obstacles (rocks, driftwood, low bridges), rapid-boost currents, jump ramps,
- * dramatic waterfall drops, pooled spray/spark particles, and WebGL post-processing.
+ * River Rush — Wildwasser-Rafting 3D Mini-Game Scene (SSS/AAA Upgrade).
+ * Sculpted tropical-alpine gorge terrain, instanced multi-tier foliage & soaring wildlife,
+ * detailed PBR inflatable raft with V-wake & live hero avatar (wind-driven scarf),
+ * fair body-tracking pacing, animated WaterfallCurtain drops, pooled spray/spark particles,
+ * and crisp red-screen damage feedback with zero center hit text.
  */
 export class RiverRushScene implements MiniGameScene {
   public readonly discipline: PlayableDisciplineId = 'river-rush';
@@ -131,6 +89,8 @@ export class RiverRushScene implements MiniGameScene {
   private pipeline: GraphicsPipeline;
   private sky: SkyEnvironment;
   private water: WaterSurface;
+  private terrain: CanyonTerrain;
+  private foliage: FoliageField;
   private avatar: AvatarRig;
   private raftGroup: THREE.Group;
   private raftGlowStrip!: THREE.Mesh;
@@ -139,15 +99,10 @@ export class RiverRushScene implements MiniGameScene {
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onFinish: (result: RunResult) => void;
 
-  // Instanced scenery (low draw calls)
-  private cliffInstanced!: THREE.InstancedMesh;
-  private cliffSlots: ScenerySlot[] = [];
-  private treeTrunkInstanced!: THREE.InstancedMesh;
-  private treeFoliageLowerInstanced!: THREE.InstancedMesh;
-  private treeFoliageUpperInstanced!: THREE.InstancedMesh;
-  private treeSlots: ScenerySlot[] = [];
-  private bankBoulderInstanced!: THREE.InstancedMesh;
-  private bankBoulderSlots: ScenerySlot[] = [];
+  // PBR texture sets (disposed cleanly on exit)
+  private raftTextures!: PbrTextureSet;
+  private woodTextures!: PbrTextureSet;
+  private rockTextures!: PbrTextureSet;
 
   // Pooled particle InstancedMeshes (zero per-frame GC churn)
   private sprayInstanced!: THREE.InstancedMesh;
@@ -196,8 +151,6 @@ export class RiverRushScene implements MiniGameScene {
   private rampStripeMat!: THREE.MeshStandardMaterial;
   private waterfallCrestGeo!: THREE.BoxGeometry;
   private waterfallCrestMat!: THREE.MeshBasicMaterial;
-  private waterfallSheetGeo!: THREE.PlaneGeometry;
-  private waterfallSheetMat!: THREE.MeshBasicMaterial;
   private waterfallTotemGeo!: THREE.CylinderGeometry;
   private waterfallTotemMat!: THREE.MeshStandardMaterial;
 
@@ -224,10 +177,11 @@ export class RiverRushScene implements MiniGameScene {
   private combo = 0;
   private maxCombo = 0;
   private hits = 0;
+  private hitNonce = 0;
   private dodged = 0;
   private distance = 0;
   private elapsedPlay = 0;
-  private speed = 18;
+  private speed = 13;
   private boostTimer = 0;
   private hitFlashTimer = 0;
   private invulnTimer = 0;
@@ -235,8 +189,8 @@ export class RiverRushScene implements MiniGameScene {
   private shakeIntensity = 0;
   private statusLabel: string | undefined;
   private statusLabelTimer = 0;
-  private nextSpawnZ = -32;
-  private nextWaterfallDist = 230;
+  private nextSpawnZ = -34;
+  private nextWaterfallDist = 175;
   private waveCount = 0;
   private calloutId = 1;
   private callouts: { id: number; text: string; color: string; expiresAt: number }[] = [];
@@ -278,53 +232,51 @@ export class RiverRushScene implements MiniGameScene {
     this.difficulty = options.difficulty;
     this.onHudUpdate = options.onHudUpdate;
     this.onFinish = options.onFinish;
-    this.speed = DIFFICULTY_TUNING[this.difficulty].baseSpeed;
+    this.speed = FAIR_DIFFICULTY_TUNING[this.difficulty].baseSpeed;
 
     highlightEngine.reset();
 
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
 
-    // WebGLRenderer (capped DPR for crisp 60 FPS on iPad/mobile + desktop; AA handled by GraphicsPipeline)
+    // WebGLRenderer (AA handled by GraphicsPipeline; avoids unused MSAA backbuffer on mobile)
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(width, height);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.1, 280);
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.15, 280);
     this.camera.position.set(0, 3.35, 6.2);
     this.camera.lookAt(0, 1.2, -16);
 
-    // Sky, lighting & tropical canyon atmosphere
+    // Tropical alpine sky with difficulty-based mood & sun shafts
     this.sky = new SkyEnvironment(this.renderer, this.scene, {
       theme: 'river-tropical',
+      mood: DIFFICULTY_SKY_MOOD[this.difficulty],
       enableClouds: true,
       enablePmrem: true,
+      enableSunShafts: true,
     });
 
     // Post-processing pipeline
     this.pipeline = new GraphicsPipeline(this.renderer, this.scene, this.camera, {
-      bloomIntensity: 0.42,
-      bloomThreshold: 0.84,
-      vignetteDarkness: 0.3,
+      bloomIntensity: 0.46,
+      bloomThreshold: 0.86,
+      vignetteDarkness: 0.28,
       chromaticAberration: true,
     });
+    this.pipeline.setSize(width, height);
 
-    // Custom animated rapids water shader
+    // Custom animated rapids water shader with V-wake support
     this.water = new WaterSurface({
-      width: 52,
+      width: 56,
       length: 260,
-      widthSegments: 28,
-      lengthSegments: 96,
+      widthSegments: 32,
+      lengthSegments: 100,
       variant: 'rapids',
       flowSpeed: 16,
       sunDirection: this.sky.sunDirection,
@@ -332,29 +284,45 @@ export class RiverRushScene implements MiniGameScene {
     this.water.mesh.position.set(0, -0.05, -104);
     this.scene.add(this.water.mesh);
 
-    // Shared assets, instanced canyon scenery, and particle pools
+    // Shared PBR assets & distant horizon peaks
     this.initSharedAssets();
     this.buildDistantPeaks();
-    this.buildInstancedScenery();
+
+    // Sculpted continuous tropical-gorge canyon terrain + instanced foliage & wildlife
+    this.terrain = new CanyonTerrain({
+      biome: 'tropical-gorge',
+      length: 140,
+      width: 124,
+      corridorHalfWidth: 7.4,
+      seed: 4242,
+    });
+    this.scene.add(this.terrain.group);
+
+    this.foliage = new FoliageField({
+      theme: 'tropical-river',
+      length: 220,
+      corridorHalfWidth: 7.4,
+      getHeightAt: (x: number, z: number) => this.terrain.getHeightAt(x, z),
+    });
+    this.scene.add(this.foliage.group);
+
+    // Pooled spray & spark particles
     this.buildParticlePools();
 
-    // Expedition Raft + 3D Avatar inside
+    // Expedition PBR Raft + Hero 3D Avatar inside
     this.raftGroup = this.buildRaft();
     this.scene.add(this.raftGroup);
 
-    this.avatar = new AvatarRig(options.avatarPreset, 0.8);
+    this.avatar = new AvatarRig(options.avatarPreset, 0.82);
     this.avatar.setMode('raft');
     this.raftGroup.add(this.avatar.group);
 
     // Pre-populate initial river waves
-    const interval = DIFFICULTY_TUNING[this.difficulty].spawnIntervalZ;
+    const interval = FAIR_DIFFICULTY_TUNING[this.difficulty].spawnIntervalZ;
     for (let i = 0; i < 6; i++) {
       this.spawnRiverWave(this.nextSpawnZ);
       this.nextSpawnZ -= interval;
     }
-
-    // Position instanced scenery immediately for first frame
-    this.updateInstancedScenery(0);
 
     window.addEventListener('resize', this.handleResize);
     this.lastTime = performance.now();
@@ -367,20 +335,16 @@ export class RiverRushScene implements MiniGameScene {
   // ---------------------------------------------------------------------------
 
   private getRiverCenterX(s: number): number {
-    return Math.sin(s * 0.0165) * 5.0 + Math.sin(s * 0.039 + 1.2) * 1.85;
+    return Math.sin(s * 0.0155) * 4.4 + Math.sin(s * 0.036 + 1.2) * 1.55;
   }
 
   private getRiverSlopeX(s: number): number {
     return (
-      Math.cos(s * 0.0165) * 5.0 * 0.0165 +
-      Math.cos(s * 0.039 + 1.2) * 1.85 * 0.039
+      Math.cos(s * 0.0155) * 4.4 * 0.0155 +
+      Math.cos(s * 0.036 + 1.2) * 1.55 * 0.036
     );
   }
 
-  /**
-   * Returns the horizontal curve offset of the river centerline at screen-space Z
-   * relative to the player's current river position (z = 0).
-   */
   private getRiverOffsetX(z: number): number {
     const base = this.getRiverCenterX(this.distance);
     return this.getRiverCenterX(this.distance - z) - base;
@@ -401,14 +365,18 @@ export class RiverRushScene implements MiniGameScene {
   }
 
   private initSharedAssets(): void {
-    this.pinGeo = this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 16));
+    this.raftTextures = createPbrTextureSet('raft-rubber', 2, 2);
+    this.woodTextures = createPbrTextureSet('wood-plank', 2, 1);
+    this.rockTextures = createPbrTextureSet('alpine-rock', 2, 2);
+
+    this.pinGeo = this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 18));
     this.pinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#facc15',
-        emissive: '#d97706',
-        emissiveIntensity: 0.55,
-        metalness: 0.72,
-        roughness: 0.22,
+        color: '#fde047',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.25,
+        metalness: 0.75,
+        roughness: 0.2,
       })
     );
 
@@ -417,7 +385,7 @@ export class RiverRushScene implements MiniGameScene {
       new THREE.MeshStandardMaterial({
         color: '#22d3ee',
         emissive: '#06b6d4',
-        emissiveIntensity: 0.85,
+        emissiveIntensity: 1.2,
         metalness: 0.4,
         roughness: 0.2,
       })
@@ -426,7 +394,11 @@ export class RiverRushScene implements MiniGameScene {
     this.riverRockGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
     this.riverRockMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#57534e',
+        color: '#6b7280',
+        map: this.rockTextures.map,
+        bumpMap: this.rockTextures.bumpMap,
+        bumpScale: 0.25,
+        roughnessMap: this.rockTextures.roughnessMap,
         roughness: 0.78,
         metalness: 0.08,
       })
@@ -446,15 +418,22 @@ export class RiverRushScene implements MiniGameScene {
     this.driftwoodGeo = this.trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 3.4, 10));
     this.driftwoodMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#6b4226',
-        roughness: 0.92,
+        color: '#7c5333',
+        map: this.woodTextures.map,
+        bumpMap: this.woodTextures.bumpMap,
+        bumpScale: 0.18,
+        roughnessMap: this.woodTextures.roughnessMap,
+        roughness: 0.88,
       })
     );
 
     this.bridgeBeamGeo = this.trackGeo(new THREE.BoxGeometry(10.8, 0.58, 0.72));
     this.bridgeBeamMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#7c2d12',
+        color: '#854d27',
+        map: this.woodTextures.map,
+        bumpMap: this.woodTextures.bumpMap,
+        bumpScale: 0.16,
         roughness: 0.82,
       })
     );
@@ -462,8 +441,8 @@ export class RiverRushScene implements MiniGameScene {
     this.bridgeStripeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#ef4444',
-        emissive: '#b91c1c',
-        emissiveIntensity: 0.5,
+        emissive: '#dc2626',
+        emissiveIntensity: 0.85,
         roughness: 0.35,
       })
     );
@@ -471,6 +450,7 @@ export class RiverRushScene implements MiniGameScene {
     this.bridgePostMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#451a03',
+        map: this.woodTextures.map,
         roughness: 0.9,
       })
     );
@@ -490,7 +470,7 @@ export class RiverRushScene implements MiniGameScene {
       new THREE.MeshBasicMaterial({
         color: '#a5f3fc',
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
       })
     );
 
@@ -498,6 +478,9 @@ export class RiverRushScene implements MiniGameScene {
     this.rampDeckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#b45309',
+        map: this.woodTextures.map,
+        bumpMap: this.woodTextures.bumpMap,
+        bumpScale: 0.14,
         roughness: 0.72,
       })
     );
@@ -506,7 +489,7 @@ export class RiverRushScene implements MiniGameScene {
       new THREE.MeshStandardMaterial({
         color: '#bef264',
         emissive: '#65a30d',
-        emissiveIntensity: 0.65,
+        emissiveIntensity: 0.95,
         roughness: 0.3,
       })
     );
@@ -519,21 +502,12 @@ export class RiverRushScene implements MiniGameScene {
         opacity: 0.92,
       })
     );
-    this.waterfallSheetGeo = this.trackGeo(new THREE.PlaneGeometry(11.6, 10.5));
-    this.waterfallSheetMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#7dd3fc',
-        transparent: true,
-        opacity: 0.78,
-        side: THREE.DoubleSide,
-      })
-    );
     this.waterfallTotemGeo = this.trackGeo(new THREE.CylinderGeometry(0.3, 0.38, 3.8, 8));
     this.waterfallTotemMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#f59e0b',
         emissive: '#b45309',
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.45,
         roughness: 0.55,
       })
     );
@@ -562,142 +536,7 @@ export class RiverRushScene implements MiniGameScene {
     }
   }
 
-  private buildInstancedScenery(): void {
-    // 1. Canyon Rock Walls (terraced cliffs lining left & right banks)
-    const cliffGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
-    const cliffMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#7c5a43',
-        roughness: 0.92,
-        metalness: 0.04,
-      })
-    );
-    this.cliffInstanced = new THREE.InstancedMesh(cliffGeo, cliffMat, CLIFF_COUNT);
-    this.cliffInstanced.receiveShadow = true;
-    const cliffPalette = [
-      new THREE.Color('#8c6244'),
-      new THREE.Color('#735743'),
-      new THREE.Color('#6b5e4c'),
-      new THREE.Color('#5f6d47'),
-    ];
-    for (let i = 0; i < CLIFF_COUNT; i++) {
-      const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-      const tier = i % 3;
-      const z = 18 - (i / CLIFF_COUNT) * RIVER_SCROLL_SPAN;
-      const offsetX = 9.8 + tier * 4.4 + ((i * 17) % 10) * 0.25;
-      const scaleX = 4.2 + tier * 1.8;
-      const scaleY = 4.6 + tier * 3.8 + (i % 4) * 1.1;
-      const scaleZ = 5.4 + (i % 3) * 1.5;
-      this.cliffSlots.push({
-        side,
-        offsetX,
-        y: scaleY * 0.34 - 1.8,
-        z,
-        scaleX,
-        scaleY,
-        scaleZ,
-        rotY: (i * 0.73) % (Math.PI * 2),
-      });
-      this.cliffInstanced.setColorAt(i, cliffPalette[i % cliffPalette.length]);
-    }
-    if (this.cliffInstanced.instanceColor) {
-      this.cliffInstanced.instanceColor.needsUpdate = true;
-    }
-    this.scene.add(this.cliffInstanced);
-
-    // 2. Pine / Canyon Trees (3 InstancedMeshes: trunks + lower & upper foliage)
-    const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.38, 3.0, 6));
-    const trunkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.92 })
-    );
-    const foliageGeo = this.trackGeo(new THREE.ConeGeometry(2.0, 5.2, 7));
-    const foliageMatLower = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.85 })
-    );
-    const foliageMatUpper = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.82 })
-    );
-
-    this.treeTrunkInstanced = new THREE.InstancedMesh(trunkGeo, trunkMat, TREE_COUNT);
-    this.treeFoliageLowerInstanced = new THREE.InstancedMesh(
-      foliageGeo,
-      foliageMatLower,
-      TREE_COUNT
-    );
-    this.treeFoliageUpperInstanced = new THREE.InstancedMesh(
-      foliageGeo,
-      foliageMatUpper,
-      TREE_COUNT
-    );
-
-    const leafPalette = [
-      new THREE.Color('#166534'),
-      new THREE.Color('#15803d'),
-      new THREE.Color('#16a34a'),
-      new THREE.Color('#0f766e'),
-    ];
-    for (let i = 0; i < TREE_COUNT; i++) {
-      const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-      const row = i % 4;
-      const z = 16 - (i / TREE_COUNT) * RIVER_SCROLL_SPAN;
-      const offsetX = 7.8 + row * 3.6 + ((i * 13) % 7) * 0.45;
-      const scale = 0.78 + (i % 5) * 0.18;
-      const y = 0.4 + row * 1.45;
-      this.treeSlots.push({
-        side,
-        offsetX,
-        y,
-        z,
-        scaleX: scale,
-        scaleY: scale,
-        scaleZ: scale,
-        rotY: (i * 1.17) % (Math.PI * 2),
-      });
-      this.treeFoliageLowerInstanced.setColorAt(i, leafPalette[i % leafPalette.length]);
-      this.treeFoliageUpperInstanced.setColorAt(i, leafPalette[(i + 1) % leafPalette.length]);
-    }
-    if (this.treeFoliageLowerInstanced.instanceColor) {
-      this.treeFoliageLowerInstanced.instanceColor.needsUpdate = true;
-    }
-    if (this.treeFoliageUpperInstanced.instanceColor) {
-      this.treeFoliageUpperInstanced.instanceColor.needsUpdate = true;
-    }
-    this.scene.add(
-      this.treeTrunkInstanced,
-      this.treeFoliageLowerInstanced,
-      this.treeFoliageUpperInstanced
-    );
-
-    // 3. Shoreline Boulders (InstancedMesh)
-    const boulderGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.1, 0));
-    const boulderMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.88 })
-    );
-    this.bankBoulderInstanced = new THREE.InstancedMesh(
-      boulderGeo,
-      boulderMat,
-      BANK_BOULDER_COUNT
-    );
-    for (let i = 0; i < BANK_BOULDER_COUNT; i++) {
-      const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-      const z = 16 - (i / BANK_BOULDER_COUNT) * RIVER_SCROLL_SPAN;
-      const offsetX = 5.9 + (i % 3) * 1.15;
-      this.bankBoulderSlots.push({
-        side,
-        offsetX,
-        y: -0.25 + (i % 3) * 0.15,
-        z,
-        scaleX: 1.0 + (i % 4) * 0.35,
-        scaleY: 0.65 + (i % 3) * 0.28,
-        scaleZ: 1.1 + (i % 3) * 0.35,
-        rotY: (i * 0.9) % (Math.PI * 2),
-      });
-    }
-    this.scene.add(this.bankBoulderInstanced);
-  }
-
   private buildParticlePools(): void {
-    // Water spray / splash droplets
     const sprayGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.15, 0));
     const sprayMat = this.trackMat(
       new THREE.MeshBasicMaterial({
@@ -731,7 +570,6 @@ export class RiverRushScene implements MiniGameScene {
     }
     this.scene.add(this.sprayInstanced);
 
-    // Sparks / glitter / boost speedlines
     const sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.13, 0));
     const sparkMat = this.trackMat(
       new THREE.MeshBasicMaterial({
@@ -775,8 +613,12 @@ export class RiverRushScene implements MiniGameScene {
 
     const hullMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#f59e0b', // Expedition amber-yellow
-        roughness: 0.38,
+        color: '#f59e0b',
+        map: this.raftTextures.map,
+        bumpMap: this.raftTextures.bumpMap,
+        bumpScale: 0.08,
+        roughnessMap: this.raftTextures.roughnessMap,
+        roughness: 0.42,
         metalness: 0.08,
       })
     );
@@ -797,6 +639,8 @@ export class RiverRushScene implements MiniGameScene {
     const floorMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#1e293b',
+        bumpMap: this.raftTextures.bumpMap,
+        bumpScale: 0.06,
         roughness: 0.72,
       })
     );
@@ -814,7 +658,6 @@ export class RiverRushScene implements MiniGameScene {
       })
     );
 
-    // Side inflatable pontoons
     const sideTubeGeo = this.trackGeo(new THREE.CapsuleGeometry(0.32, 2.0, 8, 16));
     const leftPontoon = new THREE.Mesh(sideTubeGeo, hullMat);
     leftPontoon.rotation.x = Math.PI / 2;
@@ -826,7 +669,6 @@ export class RiverRushScene implements MiniGameScene {
     rightPontoon.position.set(0.92, 0.28, 0);
     rightPontoon.castShadow = true;
 
-    // Curved bow & stern tubes
     const endTubeGeo = this.trackGeo(new THREE.CapsuleGeometry(0.31, 1.32, 8, 16));
     const bowTube = new THREE.Mesh(endTubeGeo, hullMat);
     bowTube.rotation.z = Math.PI / 2;
@@ -838,20 +680,17 @@ export class RiverRushScene implements MiniGameScene {
     sternTube.position.set(0, 0.3, 1.22);
     sternTube.castShadow = true;
 
-    // Racing stripes on side pontoons
     const stripeGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.14, 1.95));
     const leftStripe = new THREE.Mesh(stripeGeo, accentBlueMat);
     leftStripe.position.set(-1.22, 0.32, 0);
     const rightStripe = new THREE.Mesh(stripeGeo, accentBlueMat);
     rightStripe.position.set(1.22, 0.32, 0);
 
-    // Ribbed interior deck floor
     const deckGeo = this.trackGeo(new THREE.BoxGeometry(1.66, 0.16, 2.26));
     const deck = new THREE.Mesh(deckGeo, floorMat);
     deck.position.set(0, 0.14, 0);
     deck.receiveShadow = true;
 
-    // Cross thwarts (inflatable braces)
     const thwartGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 1.56, 12));
     const frontThwart = new THREE.Mesh(thwartGeo, accentBlueMat);
     frontThwart.rotation.z = Math.PI / 2;
@@ -861,7 +700,6 @@ export class RiverRushScene implements MiniGameScene {
     rearThwart.rotation.z = Math.PI / 2;
     rearThwart.position.set(0, 0.3, 0.62);
 
-    // Perimeter grab ropes
     const ropeGeo = this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 1.85, 6));
     const leftRope = new THREE.Mesh(ropeGeo, ropeMat);
     leftRope.rotation.x = Math.PI / 2;
@@ -870,7 +708,6 @@ export class RiverRushScene implements MiniGameScene {
     rightRope.rotation.x = Math.PI / 2;
     rightRope.position.set(1.16, 0.52, 0);
 
-    // Twin strapped paddles on outer sides
     const shaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 1.7, 6));
     const bladeGeo = this.trackGeo(new THREE.BoxGeometry(0.04, 0.2, 0.44));
     for (const side of [-1, 1] as const) {
@@ -882,13 +719,12 @@ export class RiverRushScene implements MiniGameScene {
       group.add(shaft, blade);
     }
 
-    // Glowing bow strip (pulses turquoise during Rapid Boost)
     const glowGeo = this.trackGeo(new THREE.BoxGeometry(1.05, 0.09, 0.14));
     const glowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#22d3ee',
         emissive: '#06b6d4',
-        emissiveIntensity: 0.6,
+        emissiveIntensity: 0.7,
         roughness: 0.2,
       })
     );
@@ -933,7 +769,7 @@ export class RiverRushScene implements MiniGameScene {
       new THREE.MeshStandardMaterial({
         color: '#84cc16',
         emissive: '#4d7c0f',
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.65,
         roughness: 0.3,
       })
     );
@@ -945,7 +781,7 @@ export class RiverRushScene implements MiniGameScene {
       new THREE.MeshStandardMaterial({
         color: '#22d3ee',
         emissive: '#06b6d4',
-        emissiveIntensity: 0.8,
+        emissiveIntensity: 0.9,
         roughness: 0.2,
       })
     );
@@ -966,20 +802,17 @@ export class RiverRushScene implements MiniGameScene {
     this.waveCount++;
     const spawnDist = this.distance - zPos;
 
-    // Schedule dramatic Waterfall Drops periodically
     if (spawnDist >= this.nextWaterfallDist) {
-      this.nextWaterfallDist = spawnDist + (this.difficulty === 'endless' ? 250 : 215);
+      this.nextWaterfallDist = spawnDist + (this.difficulty === 'endless' ? 195 : 170);
       this.spawnWaterfallDrop(zPos);
       return;
     }
 
-    // Friendly opening wave: start with an inviting Rapid-Boost current + pins!
     if (this.waveCount === 1) {
       this.spawnBoostCurrent(zPos);
       return;
     }
 
-    // Weighted variety so every few seconds feels exciting and fresh
     const roll = Math.random();
     if (roll < 0.24) {
       this.spawnRockCluster(zPos);
@@ -995,8 +828,7 @@ export class RiverRushScene implements MiniGameScene {
   }
 
   private spawnRockCluster(zPos: number): void {
-    // 1 or 2 rocks leaving a clear navigable gap
-    const count = this.difficulty === 'basic' ? 1 : Math.random() < 0.55 ? 2 : 1;
+    const count = this.difficulty === 'basic' ? 1 : Math.random() < 0.5 ? 2 : 1;
     const primaryLane = (Math.random() - 0.5) * 5.6;
 
     const addRock = (laneX: number, zOffset: number, scale: number) => {
@@ -1021,20 +853,19 @@ export class RiverRushScene implements MiniGameScene {
         group,
         laneX,
         z: zPos + zOffset,
-        hitRadius: 0.95 * scale + 0.55,
+        hitRadius: 0.92 * scale + 0.5,
         resolved: false,
       });
     };
 
-    addRock(primaryLane, 0, 1.05 + Math.random() * 0.28);
+    addRock(primaryLane, 0, 1.02 + Math.random() * 0.26);
 
     if (count === 2) {
-      const secondLane = primaryLane > 0 ? primaryLane - 3.9 : primaryLane + 3.9;
+      const secondLane = primaryLane > 0 ? primaryLane - 4.0 : primaryLane + 4.0;
       const clampedSecond = THREE.MathUtils.clamp(secondLane, -3.5, 3.5);
-      addRock(clampedSecond, -2.5, 0.92 + Math.random() * 0.22);
+      addRock(clampedSecond, -2.8, 0.9 + Math.random() * 0.2);
     }
 
-    // Place enticing Adventure Pins on the safe side!
     const safeLane = primaryLane > 0 ? -2.3 : 2.3;
     this.spawnPinLine(safeLane, 1.15, zPos + 4.5, zPos - 4.5, 3);
   }
@@ -1061,11 +892,10 @@ export class RiverRushScene implements MiniGameScene {
       group,
       laneX,
       z: zPos,
-      hitRadius: 1.95,
+      hitRadius: 1.9,
       resolved: false,
     });
 
-    // High pins over the log to reward hopping, plus side pins
     this.spawnPin(laneX, 2.05, zPos);
     const sideLane = laneX > 0 ? -2.7 : 2.7;
     this.spawnPinLine(sideLane, 1.15, zPos + 2.5, zPos - 2.5, 2);
@@ -1099,7 +929,6 @@ export class RiverRushScene implements MiniGameScene {
       resolved: false,
     });
 
-    // Low pins rewarding the duck!
     const pinLane = (Math.random() - 0.5) * 3.0;
     this.spawnPinLine(pinLane, 0.82, zPos + 4, zPos - 4, 3);
   }
@@ -1128,7 +957,7 @@ export class RiverRushScene implements MiniGameScene {
       group,
       laneX,
       z: zPos,
-      hitRadius: 1.75,
+      hitRadius: 1.85,
       resolved: false,
     });
 
@@ -1140,7 +969,7 @@ export class RiverRushScene implements MiniGameScene {
     const group = new THREE.Group();
 
     const deck = new THREE.Mesh(this.rampDeckGeo, this.rampDeckMat);
-    deck.rotation.x = 0.25; // Slopes upward toward -Z
+    deck.rotation.x = 0.25;
     deck.position.set(0, 0.56, 0);
     deck.castShadow = true;
 
@@ -1160,11 +989,10 @@ export class RiverRushScene implements MiniGameScene {
       group,
       laneX,
       z: zPos,
-      hitRadius: 1.85,
+      hitRadius: 1.9,
       resolved: false,
     });
 
-    // High Big-Air arc of pins + glowing Adventure Ring at the apex!
     this.spawnPin(laneX, 2.2, zPos - 4.5);
     this.spawnRing(laneX, 3.35, zPos - 9.0);
     this.spawnPin(laneX, 2.5, zPos - 13.5);
@@ -1173,21 +1001,23 @@ export class RiverRushScene implements MiniGameScene {
   private spawnWaterfallDrop(zPos: number): void {
     const group = new THREE.Group();
 
-    // Churning white foam crest across the river lip
     const crest = new THREE.Mesh(this.waterfallCrestGeo, this.waterfallCrestMat);
     crest.position.set(0, 0.14, 0);
 
-    // Dramatic vertical waterfall sheet plunging down
-    const sheet = new THREE.Mesh(this.waterfallSheetGeo, this.waterfallSheetMat);
-    sheet.position.set(0, -5.2, -0.5);
+    // Animated cascading GLSL WaterfallCurtain
+    const waterfallCurtain = new WaterfallCurtain({
+      width: 12.2,
+      height: 11.0,
+      flowSpeed: 12.0,
+    });
+    waterfallCurtain.mesh.position.set(0, -5.3, -0.5);
 
-    // Bank warning totems
     const leftTotem = new THREE.Mesh(this.waterfallTotemGeo, this.waterfallTotemMat);
-    leftTotem.position.set(-5.3, 1.7, 0.4);
+    leftTotem.position.set(-5.4, 1.7, 0.4);
     const rightTotem = new THREE.Mesh(this.waterfallTotemGeo, this.waterfallTotemMat);
-    rightTotem.position.set(5.3, 1.7, 0.4);
+    rightTotem.position.set(5.4, 1.7, 0.4);
 
-    group.add(crest, sheet, leftTotem, rightTotem);
+    group.add(crest, waterfallCurtain.mesh, leftTotem, rightTotem);
     group.position.set(this.getRiverOffsetX(zPos), 0, zPos);
     this.scene.add(group);
 
@@ -1198,10 +1028,9 @@ export class RiverRushScene implements MiniGameScene {
       z: zPos,
       hitRadius: 6.0,
       resolved: false,
-      curtainMesh: sheet,
+      waterfallCurtain,
     });
 
-    // Floating Adventure Ring & golden pins right over the waterfall lip!
     this.spawnRing(0, 2.8, zPos - 5.5);
     this.spawnPin(-2.1, 2.1, zPos - 3.5);
     this.spawnPin(2.1, 2.1, zPos - 3.5);
@@ -1340,7 +1169,7 @@ export class RiverRushScene implements MiniGameScene {
     p.z = -18 - Math.random() * 14;
     p.vx = 0;
     p.vy = 0;
-    p.vz = this.speed * 1.45;
+    p.vz = this.speed * 1.55;
     p.life = 0.36;
     p.maxLife = 0.36;
     p.baseScale = 0.55;
@@ -1355,8 +1184,8 @@ export class RiverRushScene implements MiniGameScene {
 
   private addCallout(text: string, color = '#22d3ee'): void {
     const id = this.calloutId++;
-    this.callouts.push({ id, text, color, expiresAt: performance.now() + 1350 });
-    if (this.callouts.length > 3) this.callouts.shift();
+    this.callouts.push({ id, text, color, expiresAt: performance.now() + 1250 });
+    if (this.callouts.length > 2) this.callouts.shift();
   }
 
   private setStatus(label: string, duration = 1.6): void {
@@ -1406,7 +1235,6 @@ export class RiverRushScene implements MiniGameScene {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
-    // Render FPS measurement
     this.renderFrames++;
     if (now - this.fpsCheckAt >= 1000) {
       this.renderFps = Math.round((this.renderFrames * 1000) / (now - this.fpsCheckAt));
@@ -1433,36 +1261,41 @@ export class RiverRushScene implements MiniGameScene {
       this.updateSimulation(dt, now);
     }
 
-    // Update sky & water shaders even during countdown so river looks alive
+    // Update sky, water shader & V-wake even during countdown
     const waterFlow = this.paused ? 0 : this.countdownTimer > 0 ? 6 : this.speed;
     const skyFlow = this.paused ? 2 : this.countdownTimer > 0 ? 5 : this.speed;
     const foamBoost =
       (this.boostTimer > 0 ? 0.55 : 0) +
       (this.waterfallPlungeTimer > 0 ? 0.8 : 0) +
-      Math.min(0.4, (this.speed - 17) * 0.02);
+      Math.min(0.4, (this.speed - 11.5) * 0.025);
     this.sky.update(dt, skyFlow);
-    this.water.update(dt, waterFlow, Math.min(1.5, 0.55 + foamBoost));
-    this.water.mesh.position.x = this.getRiverOffsetX(-55) * 0.32;
+    this.water.update(dt, waterFlow, Math.min(1.5, 0.58 + foamBoost));
+    this.water.setWakeOrigin(
+      this.raftLaneX,
+      0,
+      this.raftAirborne || this.paused ? 0 : Math.min(1.5, waterFlow / 15)
+    );
+    this.water.mesh.position.x = this.getRiverOffsetX(-55) * 0.3;
     this.water.mesh.position.y = -0.05 - this.waterfallDropY * 0.35;
 
-    // Keep avatar responsive inside raft
+    // Keep hero avatar responsive inside raft + wind-driven scarf
     this.avatar.updateFromPose(pose, pose.leanX * 0.12, 0.08, dt);
     this.avatar.setTilt(this.raftRoll * 0.45, this.raftPitch * 0.35);
+    const windNorm = this.paused
+      ? 0.15
+      : Math.min(1.5, this.speed / 16 + (this.boostTimer > 0 ? 0.4 : 0) + (this.raftAirborne ? 0.25 : 0));
+    this.avatar.setWindSpeed(windNorm);
 
-    // Update post-processing effects
+    // Update post-processing boost effect (hitFlash is triggered via triggerHitFlash on hit)
     const boostEffect =
       this.boostTimer > 0
-        ? Math.min(1, 0.55 + (this.speed - 20) * 0.02)
+        ? Math.min(1, 0.55 + (this.speed - 14) * 0.025)
         : this.waterfallPlungeTimer > 0
           ? 0.75
           : 0;
     this.pipeline.setBoostEffect(boostEffect);
-    this.pipeline.setHitFlash(Math.min(1, this.hitFlashTimer * 2.2));
 
-    // Dynamic camera follow, curve anticipation, FOV kick & shake
     this.updateCamera(dt);
-
-    // Render through GraphicsPipeline
     this.pipeline.render(dt);
 
     if (now - this.lastHudEmit > 80) {
@@ -1472,7 +1305,7 @@ export class RiverRushScene implements MiniGameScene {
   };
 
   private updateSimulation(dt: number, now: number): void {
-    const cfg = DIFFICULTY_TUNING[this.difficulty];
+    const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
     const pose = poseEngine.getState();
 
     // Countdown before launch
@@ -1488,16 +1321,15 @@ export class RiverRushScene implements MiniGameScene {
           soundEngine.startWaterAmbience(0.45);
         }
       }
-      // Gentle idle bobbing during countdown
       const t = now * 0.001;
       this.raftGroup.position.set(0, Math.sin(t * 4.2) * 0.07, 0);
       this.raftGroup.rotation.set(Math.cos(t * 3.1) * 0.03, 0, Math.sin(t * 2.5) * 0.04);
+      this.foliage.update(dt, 0);
       return;
     }
 
     this.elapsedPlay += dt;
 
-    // Timers
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -1506,24 +1338,23 @@ export class RiverRushScene implements MiniGameScene {
       if (this.statusLabelTimer <= 0) this.statusLabel = undefined;
     }
 
-    // Speed progression
+    // Fair body-tracking speed progression (~30% calmer baseline, thrilling boost bursts!)
     const progressRatio =
       this.difficulty === 'endless'
-        ? Math.min(1, this.elapsedPlay / 130)
+        ? Math.min(1, this.elapsedPlay / 140)
         : Math.min(1, this.elapsedPlay / cfg.durationSec);
 
     const targetSpeed =
       cfg.baseSpeed +
       (cfg.maxSpeed - cfg.baseSpeed) * progressRatio +
-      Math.min(6.5, this.combo * 0.5) +
-      (this.boostTimer > 0 ? 9.5 : 0) +
-      (this.waterfallPlungeTimer > 0 ? 6.0 : 0);
+      Math.min(4.0, this.combo * 0.35) +
+      (this.boostTimer > 0 ? 7.5 : 0) +
+      (this.waterfallPlungeTimer > 0 ? 5.0 : 0);
 
-    this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 3.8);
+    this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 3.6);
     const dz = this.speed * dt;
     this.distance += dz;
 
-    // Update water ambience dynamically
     const ambienceIntensity = this.raftAirborne
       ? 0.22
       : Math.min(
@@ -1535,7 +1366,7 @@ export class RiverRushScene implements MiniGameScene {
         );
     soundEngine.updateWaterAmbience(ambienceIntensity);
 
-    // Raft lateral steering (smooth spring-damped leanX + subtle river curve drift)
+    // Raft lateral steering
     const curveSlope = this.getRiverSlopeX(this.distance);
     const targetLaneX = THREE.MathUtils.clamp(pose.leanX * (RIVER_HALF_WIDTH - 0.35), -3.9, 3.9);
     const prevLaneX = this.raftLaneX;
@@ -1559,7 +1390,6 @@ export class RiverRushScene implements MiniGameScene {
     if (this.waterfallPlungeTimer > 0) {
       this.waterfallPlungeTimer = Math.max(0, this.waterfallPlungeTimer - dt);
       const u = 1 - this.waterfallPlungeTimer / this.waterfallPlungeDuration;
-      // Smooth drop peak then recovery as raft splashes into lower basin
       this.waterfallDropY = Math.sin(u * Math.PI) * 3.2;
       if (this.waterfallPlungeTimer === 0) {
         this.waterfallDropY = 0;
@@ -1568,7 +1398,7 @@ export class RiverRushScene implements MiniGameScene {
       this.waterfallDropY += (0 - this.waterfallDropY) * Math.min(1, dt * 6);
     }
 
-    // Vertical raft physics (wave bobbing vs airborne gravity)
+    // Vertical raft physics
     const waveBob =
       Math.sin(now * 0.0052 + this.distance * 0.25) * 0.09 +
       Math.cos(now * 0.0085) * 0.045;
@@ -1614,13 +1444,12 @@ export class RiverRushScene implements MiniGameScene {
     this.raftGroup.position.set(this.raftLaneX, this.raftY, 0);
     this.raftGroup.rotation.set(this.raftPitch, -this.raftVx * 0.025, this.raftRoll);
 
-    // Glow strip pulses brighter during boost
     const glowMat = this.raftGlowStrip.material as THREE.MeshStandardMaterial;
-    glowMat.emissiveIntensity = this.boostTimer > 0 ? 1.8 : 0.45;
+    glowMat.emissiveIntensity = this.boostTimer > 0 ? 1.8 : 0.55;
 
     // Continuous bow spray while on water
     if (!this.raftAirborne) {
-      this.bowSprayAccum += dt * (this.speed * 1.6);
+      this.bowSprayAccum += dt * (this.speed * 1.9);
       while (this.bowSprayAccum >= 1) {
         this.bowSprayAccum -= 1;
         for (const side of [-1, 1] as const) {
@@ -1630,7 +1459,7 @@ export class RiverRushScene implements MiniGameScene {
             -1.05 + Math.random() * 0.3,
             side * (1.5 + Math.random() * 2.2) - this.raftVx * 0.2,
             1.4 + Math.random() * 2.0,
-            this.speed * 0.28 + Math.random() * 2.0,
+            this.speed * 0.32 + Math.random() * 2.0,
             0.55 + Math.random() * 0.55,
             0.42 + Math.random() * 0.2,
             10.5
@@ -1640,21 +1469,27 @@ export class RiverRushScene implements MiniGameScene {
     }
 
     // Speedlines during Rapid Boost or Waterfall Drop
-    if (this.boostTimer > 0 || this.waterfallPlungeTimer > 0 || this.speed > 34) {
-      this.boostTrailAccum += dt * (this.boostTimer > 0 ? 34 : 18);
+    if (this.boostTimer > 0 || this.waterfallPlungeTimer > 0 || this.speed > 23) {
+      this.boostTrailAccum += dt * (this.boostTimer > 0 ? 32 : 16);
       while (this.boostTrailAccum >= 1) {
         this.boostTrailAccum -= 1;
         this.emitSpeedline();
       }
     }
 
-    // Scroll instanced canyon scenery
-    this.updateInstancedScenery(dz);
+    // Scroll sculpted terrain & foliage/wildlife in lockstep so zero props float or enter water
+    this.terrain.updateScroll(dz);
+    const terrainOffsetX = this.getRiverOffsetX(-45) * 0.22;
+    this.terrain.group.position.x = terrainOffsetX;
+    this.terrain.group.position.y = -this.waterfallDropY * 0.22;
+    this.foliage.update(dt, dz);
+    this.foliage.group.position.x = terrainOffsetX;
+    this.foliage.group.position.y = -this.waterfallDropY * 0.22;
 
     // Spawn Finish Arch for finite courses as player nears the end
     if (this.difficulty !== 'endless' && !this.finishArchSpawned) {
       const remainingSec = cfg.durationSec - this.elapsedPlay;
-      if (remainingSec <= 5.2) {
+      if (remainingSec <= 5.5) {
         this.finishArchSpawned = true;
         this.finishArchZ = -remainingSec * this.speed;
         this.finishArch = this.buildFinishArch();
@@ -1672,105 +1507,38 @@ export class RiverRushScene implements MiniGameScene {
       }
     }
 
-    // Spawn new river waves ahead (stop spawning once Finish Arch is close)
+    // Spawn new river waves ahead
     this.nextSpawnZ += dz;
     while (this.nextSpawnZ > -148 && !this.finishArchSpawned) {
       this.nextSpawnZ -= cfg.spawnIntervalZ;
       this.spawnRiverWave(this.nextSpawnZ);
     }
 
-    // Update features & check collisions / triggers
     this.updateFeatures(dt, dz, pose);
-
-    // Update collectibles (with hand reach + arms-spread magnet)
     this.updateCollectibles(dt, dz, pose);
-
-    // Update pooled particles
     this.updateParticles(dt);
 
-    // Clean expired callouts
     this.callouts = this.callouts.filter((c) => c.expiresAt > now);
 
-    // Fallback timed finish if Finish Arch somehow didn't cross yet
     if (this.difficulty !== 'endless' && this.elapsedPlay >= cfg.durationSec + 1.0) {
       this.finishRun();
     }
   }
 
-  private updateInstancedScenery(dz: number): void {
-    // 1. Canyon Cliffs
-    for (let i = 0; i < CLIFF_COUNT; i++) {
-      const s = this.cliffSlots[i];
-      s.z += dz;
-      if (s.z > 20) s.z -= RIVER_SCROLL_SPAN;
-      const curveX = this.getRiverOffsetX(s.z);
-      this.dummy.position.set(curveX + s.side * s.offsetX, s.y - this.waterfallDropY * 0.2, s.z);
-      this.dummy.rotation.set(0, s.rotY, 0);
-      this.dummy.scale.set(s.scaleX, s.scaleY, s.scaleZ);
-      this.dummy.updateMatrix();
-      this.cliffInstanced.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.cliffInstanced.instanceMatrix.needsUpdate = true;
-
-    // 2. Pine Trees
-    for (let i = 0; i < TREE_COUNT; i++) {
-      const s = this.treeSlots[i];
-      s.z += dz;
-      if (s.z > 18) s.z -= RIVER_SCROLL_SPAN;
-      const curveX = this.getRiverOffsetX(s.z);
-      const baseX = curveX + s.side * s.offsetX;
-      const baseY = s.y - this.waterfallDropY * 0.2;
-
-      // Trunk
-      this.dummy.position.set(baseX, baseY + 1.5 * s.scaleY, s.z);
-      this.dummy.rotation.set(0, s.rotY, 0);
-      this.dummy.scale.set(s.scaleX, s.scaleY, s.scaleZ);
-      this.dummy.updateMatrix();
-      this.treeTrunkInstanced.setMatrixAt(i, this.dummy.matrix);
-
-      // Lower foliage cone
-      this.dummy.position.set(baseX, baseY + 4.3 * s.scaleY, s.z);
-      this.dummy.scale.set(s.scaleX, s.scaleY, s.scaleZ);
-      this.dummy.updateMatrix();
-      this.treeFoliageLowerInstanced.setMatrixAt(i, this.dummy.matrix);
-
-      // Upper foliage cone
-      this.dummy.position.set(baseX, baseY + 6.5 * s.scaleY, s.z);
-      this.dummy.scale.set(s.scaleX * 0.74, s.scaleY * 0.72, s.scaleZ * 0.74);
-      this.dummy.updateMatrix();
-      this.treeFoliageUpperInstanced.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.treeTrunkInstanced.instanceMatrix.needsUpdate = true;
-    this.treeFoliageLowerInstanced.instanceMatrix.needsUpdate = true;
-    this.treeFoliageUpperInstanced.instanceMatrix.needsUpdate = true;
-
-    // 3. Shoreline Boulders
-    for (let i = 0; i < BANK_BOULDER_COUNT; i++) {
-      const s = this.bankBoulderSlots[i];
-      s.z += dz;
-      if (s.z > 18) s.z -= RIVER_SCROLL_SPAN;
-      const curveX = this.getRiverOffsetX(s.z);
-      this.dummy.position.set(curveX + s.side * s.offsetX, s.y - this.waterfallDropY * 0.25, s.z);
-      this.dummy.rotation.set(0, s.rotY, 0);
-      this.dummy.scale.set(s.scaleX, s.scaleY, s.scaleZ);
-      this.dummy.updateMatrix();
-      this.bankBoulderInstanced.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.bankBoulderInstanced.instanceMatrix.needsUpdate = true;
-  }
-
-  private updateFeatures(dt: number, dz: number, pose: ReturnType<typeof poseEngine.getState>): void {
+  private updateFeatures(
+    dt: number,
+    dz: number,
+    pose: ReturnType<typeof poseEngine.getState>
+  ): void {
     for (let i = this.features.length - 1; i >= 0; i--) {
       const f = this.features[i];
       f.z += dz;
       const curveX = this.getRiverOffsetX(f.z);
       f.group.position.set(curveX + f.laneX, -this.waterfallDropY * 0.3, f.z);
 
-      // Subtle rising mist spray & shimmer near approaching waterfalls
+      // Animate cascading WaterfallCurtain + rising mist spray
       if (f.kind === 'waterfall') {
-        if (f.curtainMesh) {
-          f.curtainMesh.position.y = -5.2 + Math.sin(this.elapsedPlay * 14 + f.z) * 0.12;
-        }
+        f.waterfallCurtain?.update(dt, Math.max(8, this.speed * 0.9));
         if (f.z > -45 && f.z < 4 && Math.random() < dt * 28) {
           this.emitSpray(
             curveX + (Math.random() - 0.5) * 9.5,
@@ -1786,7 +1554,6 @@ export class RiverRushScene implements MiniGameScene {
         }
       }
 
-      // Check interaction window around raft (z = 0)
       if (!f.resolved && f.z >= -1.15 && f.z <= 1.15) {
         const dx = Math.abs(this.raftLaneX - f.laneX);
 
@@ -1840,7 +1607,7 @@ export class RiverRushScene implements MiniGameScene {
           soundEngine.playWaterfallDrop();
           this.setStatus('WASSERFALL!', 2.0);
           this.addCallout(
-            jumpBonus ? `MEGA WASSERFALL! +${pts}` : `WASSERFALL-DROP! +${pts}`,
+            jumpBonus ? `MEGA WASSERFALL! +${pts}` : `WASSERFALL! +${pts}`,
             '#38bdf8'
           );
           this.emitSplashFountain(this.raftLaneX, 0.2, -0.4, 1.35);
@@ -1863,7 +1630,7 @@ export class RiverRushScene implements MiniGameScene {
             this.addCallout(`SAUBER GEDUCKT! +${pts}`, '#bef264');
             this.checkComboPhoto();
           } else {
-            this.handleObstacleHit('BRÜCKE GESTREIFT!');
+            this.handleObstacleHit();
             if (this.finished) return;
           }
         } else if (f.kind === 'rock' || f.kind === 'driftwood') {
@@ -1874,10 +1641,9 @@ export class RiverRushScene implements MiniGameScene {
 
           if (hit && !clearedByJump) {
             f.resolved = true;
-            this.handleObstacleHit(f.kind === 'rock' ? 'FELS-TREFFER!' : 'TREIBHOLZ!');
+            this.handleObstacleHit();
             if (this.finished) return;
           } else if (f.z >= 0.45) {
-            // Passed safely!
             f.resolved = true;
             this.dodged++;
             this.combo++;
@@ -1895,26 +1661,34 @@ export class RiverRushScene implements MiniGameScene {
 
       if (f.z > 16) {
         this.scene.remove(f.group);
+        f.waterfallCurtain?.dispose();
         this.features.splice(i, 1);
       }
     }
   }
 
-  private handleObstacleHit(message: string): void {
+  /**
+   * Obstacle hit feedback: crisp red screen vignette/pulse (pipeline + HUD hitFlash/hitNonce),
+   * avatar hit stagger, camera shake, impact particles & audio — ZERO center text callouts!
+   */
+  private handleObstacleHit(): void {
     if (this.invulnTimer > 0) return;
     this.hits++;
+    this.hitNonce++;
     this.combo = 0;
     this.boostTimer = 0;
     this.hitFlashTimer = 0.48;
     this.invulnTimer = 0.85;
-    this.speed = Math.max(12, this.speed * 0.72);
-    this.triggerShake(0.38, 0.3);
+    this.speed = Math.max(9.5, this.speed * 0.74);
+
+    this.pipeline.triggerHitFlash(0.95);
+    this.triggerShake(0.36, 0.28);
     this.avatar.triggerHitReaction();
     soundEngine.playRockBump();
     soundEngine.playHit();
-    this.addCallout(message, '#fb7185');
     this.emitSparkBurst(this.raftLaneX, 1.15, 0, '#fb7185', 18, 1.15);
     this.emitSplashFountain(this.raftLaneX, 0.15, 0, 0.75);
+    this.emitHud();
 
     if (this.difficulty === 'endless' && this.hits >= ENDLESS_MAX_HITS) {
       this.finishRun();
@@ -1937,7 +1711,6 @@ export class RiverRushScene implements MiniGameScene {
     dz: number,
     pose: ReturnType<typeof poseEngine.getState>
   ): void {
-    // World hand positions for direct reach collection
     this.raftGroup.updateMatrixWorld();
     this.avatar.getHandWorldPositions(this.leftHandWorld, this.rightHandWorld);
 
@@ -1957,7 +1730,6 @@ export class RiverRushScene implements MiniGameScene {
       const curveX = this.getRiverOffsetX(c.z);
       const targetWorldX = curveX + c.laneX;
 
-      // Magnet pull when arms are spread / raised and collectible is near
       if (!c.collected && c.z > -6.5 && c.z < 1.4) {
         const distToRaft = Math.hypot(c.laneX - this.raftLaneX, c.y - playerCenterY);
         if (armsExpanded && distToRaft < magnetRadius + 0.85) {
@@ -2022,7 +1794,6 @@ export class RiverRushScene implements MiniGameScene {
   }
 
   private updateParticles(dt: number): void {
-    // 1. Water spray pool
     for (let i = 0; i < SPRAY_POOL_SIZE; i++) {
       const p = this.sprayPool[i];
       if (!p.active) continue;
@@ -2049,7 +1820,6 @@ export class RiverRushScene implements MiniGameScene {
     }
     this.sprayInstanced.instanceMatrix.needsUpdate = true;
 
-    // 2. Spark & speedline pool
     for (let i = 0; i < SPARK_POOL_SIZE; i++) {
       const p = this.sparkPool[i];
       if (!p.active) continue;
@@ -2104,7 +1874,6 @@ export class RiverRushScene implements MiniGameScene {
     this.camera.position.y += (targetCamY - this.camera.position.y) * lerp;
     this.camera.position.z += (targetCamZ - this.camera.position.z) * lerp;
 
-    // Dynamic FOV kick during Boost, Big Air, or Waterfall Drop
     const targetFov =
       62 +
       (this.boostTimer > 0 ? 8.5 : 0) +
@@ -2146,7 +1915,7 @@ export class RiverRushScene implements MiniGameScene {
       this.score
     );
 
-    const cfg = DIFFICULTY_TUNING[this.difficulty];
+    const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
     const result: RunResult = {
       discipline: 'river-rush',
       difficulty: this.difficulty,
@@ -2171,7 +1940,7 @@ export class RiverRushScene implements MiniGameScene {
   }
 
   private emitHud(): void {
-    const cfg = DIFFICULTY_TUNING[this.difficulty];
+    const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
     const remaining =
       this.difficulty === 'endless'
         ? Math.max(0, ENDLESS_MAX_HITS - this.hits)
@@ -2188,13 +1957,15 @@ export class RiverRushScene implements MiniGameScene {
       coins: this.coinsCollected,
       combo: this.combo,
       maxCombo: this.maxCombo,
-      speedKmh: Math.round(this.speed * 2.9),
+      speedKmh: Math.round(this.speed * 3.4),
       progress,
       distanceMeters: Math.round(this.distance),
       timeRemaining: remaining,
       hits: this.hits,
       dodged: this.dodged,
       boostActive: this.boostTimer > 0,
+      hitFlash: Math.min(1, this.hitFlashTimer / 0.48),
+      hitNonce: this.hitNonce,
       statusLabel: this.statusLabel,
       countdown: Math.max(0, Math.ceil(this.countdownTimer)),
       callouts: this.callouts.map(({ id, text, color }) => ({ id, text, color })),
@@ -2218,16 +1989,22 @@ export class RiverRushScene implements MiniGameScene {
     soundEngine.stopMusic();
     soundEngine.stopWaterAmbience();
 
+    for (const f of this.features) {
+      f.waterfallCurtain?.dispose();
+    }
+    this.features.length = 0;
+
+    this.terrain.dispose();
+    this.foliage.dispose();
+    this.raftTextures.dispose();
+    this.woodTextures.dispose();
+    this.rockTextures.dispose();
+
     this.avatar.dispose();
     this.water.dispose();
     this.sky.dispose();
     this.pipeline.dispose();
 
-    this.cliffInstanced.dispose();
-    this.treeTrunkInstanced.dispose();
-    this.treeFoliageLowerInstanced.dispose();
-    this.treeFoliageUpperInstanced.dispose();
-    this.bankBoulderInstanced.dispose();
     this.sprayInstanced.dispose();
     this.sparkInstanced.dispose();
 
