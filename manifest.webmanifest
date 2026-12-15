@@ -1,0 +1,10 @@
+{
+  "name": "Adventure Motion",
+  "short_name": "AdventureMotion",
+  "description": "Browser Motion Party Game für Smartphone, iPad & TV",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#09111a",
+  "theme_color": "#09111a"
+}
