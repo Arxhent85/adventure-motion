@@ -15,6 +15,11 @@ import { CalibrationScreen } from './components/CalibrationScreen';
 import { HubMenu } from './components/HubMenu';
 import { ReflexRidgeHUD } from './components/ReflexRidgeHUD';
 import { SummaryScreen } from './components/SummaryScreen';
+import { LandscapeFullscreenGate } from './components/LandscapeFullscreenGate';
+import {
+  enterLandscapeFullscreen,
+  isLandscapeViewport,
+} from './utils/fullscreen';
 
 const INITIAL_HUD: HudSnapshot = {
   score: 0,
@@ -54,6 +59,10 @@ export const App: React.FC = () => {
   const [runResult, setRunResult] = useState<RunResult | null>(null);
   const [runNonce, setRunNonce] = useState(0);
 
+  // Landscape + Fullscreen launch gate state
+  const [pendingStart, setPendingStart] = useState(false);
+  const [isPortraitDuringPlay, setIsPortraitDuringPlay] = useState(false);
+
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ReflexRidgeScene | null>(null);
 
@@ -70,6 +79,53 @@ export const App: React.FC = () => {
     setHighscores(loadHighscores());
     setScreen('summary');
   }, []);
+
+  const launchReflexRidgeNow = useCallback(() => {
+    setPendingStart(false);
+    setHud(INITIAL_HUD);
+    setRunNonce((n) => n + 1);
+    setScreen('playing');
+  }, []);
+
+  /**
+   * Called when user picks Reflex Ridge / Play Again.
+   * - If already landscape: enters fullscreen immediately on this tap and starts!
+   * - If portrait: shows the "Rotate to Landscape" gate, then enters fullscreen and starts!
+   */
+  const requestStartReflexRidge = useCallback(() => {
+    soundEngine.unlock();
+    if (isLandscapeViewport()) {
+      void enterLandscapeFullscreen().finally(() => {
+        launchReflexRidgeNow();
+      });
+    } else {
+      setPendingStart(true);
+    }
+  }, [launchReflexRidgeNow]);
+
+  // Auto-pause if user rotates back to portrait during active gameplay
+  useEffect(() => {
+    if (screen !== 'playing') {
+      setIsPortraitDuringPlay(false);
+      return;
+    }
+
+    const checkOrientation = () => {
+      const portrait = !isLandscapeViewport();
+      setIsPortraitDuringPlay(portrait);
+      if (portrait && sceneRef.current && !sceneRef.current.isPaused()) {
+        sceneRef.current.setPaused(true);
+      }
+    };
+
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, [screen]);
 
   // Mount & dispose the Three.js Reflex Ridge scene when playing
   useEffect(() => {
@@ -90,15 +146,35 @@ export const App: React.FC = () => {
     };
   }, [screen, selectedAvatar, difficulty, runNonce, handleFinishRun]);
 
-  // Enable gesture hand cursor on menus & pause overlay
+  // Enable gesture hand cursor on menus & pause overlay (disabled while rotate gate is up)
   const gestureCursorEnabled =
-    screen === 'hub' ||
-    screen === 'summary' ||
-    (screen === 'playing' && hud.paused);
+    !pendingStart &&
+    !isPortraitDuringPlay &&
+    (screen === 'hub' ||
+      screen === 'summary' ||
+      (screen === 'playing' && hud.paused));
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-950">
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-slate-950">
       <GestureCursor enabled={gestureCursorEnabled} />
+
+      {/* Landscape + Fullscreen Gate before starting OR if rotated to portrait mid-game */}
+      <LandscapeFullscreenGate
+        active={pendingStart || isPortraitDuringPlay}
+        activityTitle="Reflex Ridge"
+        onReady={() => {
+          if (pendingStart) {
+            launchReflexRidgeNow();
+          } else if (isPortraitDuringPlay) {
+            setIsPortraitDuringPlay(false);
+          }
+        }}
+        onCancel={
+          pendingStart
+            ? () => setPendingStart(false)
+            : undefined
+        }
+      />
 
       {screen === 'landing' && (
         <LandingScreen
@@ -125,12 +201,7 @@ export const App: React.FC = () => {
           muted={muted}
           onToggleMute={handleToggleMute}
           onRecalibrate={() => setScreen('calibration')}
-          onStartReflexRidge={() => {
-            soundEngine.unlock();
-            setHud(INITIAL_HUD);
-            setRunNonce((n) => n + 1);
-            setScreen('playing');
-          }}
+          onStartReflexRidge={requestStartReflexRidge}
         />
       )}
 
@@ -159,11 +230,7 @@ export const App: React.FC = () => {
       {screen === 'summary' && runResult && (
         <SummaryScreen
           result={runResult}
-          onPlayAgain={() => {
-            setHud(INITIAL_HUD);
-            setRunNonce((n) => n + 1);
-            setScreen('playing');
-          }}
+          onPlayAgain={requestStartReflexRidge}
           onBackToHub={() => setScreen('hub')}
         />
       )}
