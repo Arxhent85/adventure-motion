@@ -44,10 +44,12 @@ interface RiverFeature {
 
 interface RiverCollectible {
   kind: 'pin' | 'ring';
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   laneX: number;
+  baseY: number;
   y: number;
   z: number;
+  phase: number;
   collected: boolean;
   magnetized: boolean;
 }
@@ -124,8 +126,12 @@ export class RiverRushScene implements MiniGameScene {
   private sharedGeos: THREE.BufferGeometry[] = [];
   private sharedMats: THREE.Material[] = [];
 
-  private pinGeo!: THREE.CylinderGeometry;
+  private pinGeo!: THREE.OctahedronGeometry;
+  private pinRingGeo!: THREE.TorusGeometry;
   private pinMat!: THREE.MeshStandardMaterial;
+  private pinRingMat!: THREE.MeshStandardMaterial;
+  private pennantGeo!: THREE.ConeGeometry;
+  private pennantMats: THREE.MeshStandardMaterial[] = [];
   private ringGeo!: THREE.TorusGeometry;
   private ringMat!: THREE.MeshStandardMaterial;
 
@@ -250,8 +256,8 @@ export class RiverRushScene implements MiniGameScene {
     this.scene = new THREE.Scene();
 
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.15, 280);
-    this.camera.position.set(0, 3.35, 6.2);
-    this.camera.lookAt(0, 1.2, -16);
+    this.camera.position.set(0, 3.45, 6.65);
+    this.camera.lookAt(0, 1.32, -18);
 
     // Tropical alpine sky with difficulty-based mood & sun shafts
     this.sky = new SkyEnvironment(this.renderer, this.scene, {
@@ -369,16 +375,44 @@ export class RiverRushScene implements MiniGameScene {
     this.woodTextures = createPbrTextureSet('wood-plank', 2, 1);
     this.rockTextures = createPbrTextureSet('alpine-rock', 2, 2);
 
-    this.pinGeo = this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 18));
+    // Iconic Kinect Adventures Golden Adventure Pin (faceted star-diamond core + gleaming outer halo ring)
+    this.pinGeo = this.trackGeo(new THREE.OctahedronGeometry(0.3, 0));
+    this.pinGeo.scale(1.0, 1.15, 0.48);
+    this.pinRingGeo = this.trackGeo(new THREE.TorusGeometry(0.42, 0.058, 8, 20));
     this.pinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#fde047',
+        color: '#fef08a',
         emissive: '#f59e0b',
-        emissiveIntensity: 1.25,
-        metalness: 0.75,
+        emissiveIntensity: 1.5,
+        metalness: 0.72,
+        roughness: 0.16,
+      })
+    );
+    this.pinRingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffc82c',
+        emissive: '#d97706',
+        emissiveIntensity: 0.95,
+        metalness: 0.85,
         roughness: 0.2,
       })
     );
+
+    // Colorful Kinect Adventures expedition pennants (gold, emerald, sky, coral)
+    this.pennantGeo = this.trackGeo(new THREE.ConeGeometry(0.3, 0.82, 3));
+    const pennantColors = ['#ffc82c', '#22b155', '#1aa7ec', '#f05a28'];
+    for (const hex of pennantColors) {
+      this.pennantMats.push(
+        this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 0.25,
+            roughness: 0.48,
+          })
+        )
+      );
+    }
 
     this.ringGeo = this.trackGeo(new THREE.TorusGeometry(0.88, 0.11, 10, 24));
     this.ringMat = this.trackMat(
@@ -791,6 +825,18 @@ export class RiverRushScene implements MiniGameScene {
     botTrim.position.set(0, 5.02, 0);
 
     arch.add(leftPillar, rightPillar, banner, topTrim, botTrim);
+
+    // Colorful expedition pennants strung beneath the Finish Arch banner
+    for (let i = 0; i < 10; i++) {
+      const pennant = new THREE.Mesh(
+        this.pennantGeo,
+        this.pennantMats[i % this.pennantMats.length]
+      );
+      pennant.rotation.x = Math.PI;
+      pennant.position.set(-4.3 + i * 0.95, 4.5, 0);
+      arch.add(pennant);
+    }
+
     return arch;
   }
 
@@ -916,7 +962,15 @@ export class RiverRushScene implements MiniGameScene {
     const rightPost = new THREE.Mesh(this.bridgePostGeo, this.bridgePostMat);
     rightPost.position.set(5.1, 1.5, 0);
 
-    group.add(beam, stripe, leftPost, rightPost);
+    // Colorful expedition pennants on low-bridge posts
+    const leftFlag = new THREE.Mesh(this.pennantGeo, this.pennantMats[3]);
+    leftFlag.rotation.z = -Math.PI / 2;
+    leftFlag.position.set(-4.65, 3.0, 0);
+    const rightFlag = new THREE.Mesh(this.pennantGeo, this.pennantMats[0]);
+    rightFlag.rotation.z = Math.PI / 2;
+    rightFlag.position.set(4.65, 3.0, 0);
+
+    group.add(beam, stripe, leftPost, rightPost, leftFlag, rightFlag);
     group.position.set(this.getRiverOffsetX(zPos), 0, zPos);
     this.scene.add(group);
 
@@ -1017,7 +1071,15 @@ export class RiverRushScene implements MiniGameScene {
     const rightTotem = new THREE.Mesh(this.waterfallTotemGeo, this.waterfallTotemMat);
     rightTotem.position.set(5.4, 1.7, 0.4);
 
-    group.add(crest, waterfallCurtain.mesh, leftTotem, rightTotem);
+    // Expedition warning pennants atop waterfall totems
+    const leftFlag = new THREE.Mesh(this.pennantGeo, this.pennantMats[0]);
+    leftFlag.rotation.z = -Math.PI / 2;
+    leftFlag.position.set(-4.9, 3.3, 0.4);
+    const rightFlag = new THREE.Mesh(this.pennantGeo, this.pennantMats[2]);
+    rightFlag.rotation.z = Math.PI / 2;
+    rightFlag.position.set(4.9, 3.3, 0.4);
+
+    group.add(crest, waterfallCurtain.mesh, leftTotem, rightTotem, leftFlag, rightFlag);
     group.position.set(this.getRiverOffsetX(zPos), 0, zPos);
     this.scene.add(group);
 
@@ -1037,16 +1099,20 @@ export class RiverRushScene implements MiniGameScene {
   }
 
   private spawnPin(laneX: number, y: number, z: number): void {
-    const mesh = new THREE.Mesh(this.pinGeo, this.pinMat);
-    mesh.rotation.x = Math.PI / 2;
-    mesh.position.set(this.getRiverOffsetX(z) + laneX, y, z);
-    this.scene.add(mesh);
+    const pinGroup = new THREE.Group();
+    const core = new THREE.Mesh(this.pinGeo, this.pinMat);
+    const halo = new THREE.Mesh(this.pinRingGeo, this.pinRingMat);
+    pinGroup.add(core, halo);
+    pinGroup.position.set(this.getRiverOffsetX(z) + laneX, y, z);
+    this.scene.add(pinGroup);
     this.collectibles.push({
       kind: 'pin',
-      mesh,
+      mesh: pinGroup,
       laneX,
+      baseY: y,
       y,
       z,
+      phase: z * 0.25 + laneX,
       collected: false,
       magnetized: false,
     });
@@ -1060,8 +1126,10 @@ export class RiverRushScene implements MiniGameScene {
       kind: 'ring',
       mesh,
       laneX,
+      baseY: y,
       y,
       z,
+      phase: z * 0.2 + laneX,
       collected: false,
       magnetized: false,
     });
@@ -1741,9 +1809,10 @@ export class RiverRushScene implements MiniGameScene {
         }
       }
 
-      c.mesh.position.set(targetWorldX, c.y - this.waterfallDropY * 0.25, c.z);
+      const bobY = c.magnetized ? c.y : c.baseY + Math.sin(this.elapsedPlay * 4.0 + c.phase) * 0.14;
+      c.mesh.position.set(targetWorldX, bobY - this.waterfallDropY * 0.25, c.z);
       if (c.kind === 'pin') {
-        c.mesh.rotation.z += dt * 3.8;
+        c.mesh.rotation.y += dt * 3.4;
       } else {
         c.mesh.rotation.y += dt * 2.4;
       }
@@ -1866,8 +1935,8 @@ export class RiverRushScene implements MiniGameScene {
 
     const curvePreviewX = this.getRiverOffsetX(-20) * 0.24;
     const targetCamX = this.raftLaneX * 0.55 + curvePreviewX * 0.35 + shakeX;
-    const targetCamY = 3.35 + this.raftY * 0.45 + this.waterfallDropY * 0.22 + shakeY;
-    const targetCamZ = 6.2 + (this.boostTimer > 0 ? 0.55 : 0);
+    const targetCamY = 3.45 + this.raftY * 0.45 + this.waterfallDropY * 0.22 + shakeY;
+    const targetCamZ = 6.65 + (this.boostTimer > 0 ? 0.55 : 0);
 
     const lerp = Math.min(1, dt * 7.5);
     this.camera.position.x += (targetCamX - this.camera.position.x) * lerp;
@@ -1886,8 +1955,8 @@ export class RiverRushScene implements MiniGameScene {
 
     this.tmpCamTarget.set(
       this.raftLaneX * 0.28 + curvePreviewX,
-      1.15 + this.raftY * 0.2 - this.waterfallDropY * 0.35,
-      -17
+      1.32 + this.raftY * 0.22 - this.waterfallDropY * 0.35,
+      -18
     );
     this.camera.lookAt(this.tmpCamTarget);
   }

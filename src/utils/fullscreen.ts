@@ -48,13 +48,19 @@ export async function enterLandscapeFullscreen(): Promise<boolean> {
 
   const el = document.documentElement as FullscreenElement;
   try {
-    if (el.requestFullscreen) {
-      await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
-    } else if (el.webkitRequestFullscreen) {
-      await el.webkitRequestFullscreen();
-    } else if (el.msRequestFullscreen) {
-      await el.msRequestFullscreen();
-    }
+    const req = el.requestFullscreen
+      ? el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+      : el.webkitRequestFullscreen
+        ? Promise.resolve(el.webkitRequestFullscreen())
+        : el.msRequestFullscreen
+          ? Promise.resolve(el.msRequestFullscreen())
+          : Promise.resolve();
+
+    // Never hang if a browser/webview leaves requestFullscreen() unresolved
+    await Promise.race([
+      req,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 500)),
+    ]);
   } catch {
     // Browser may require a direct user tap or not support Fullscreen API (e.g. iPhone Safari)
   }

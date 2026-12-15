@@ -9,9 +9,9 @@ interface GestureCursorProps {
 }
 
 /**
- * Kinect-Adventures-inspired hand cursor, upgraded to be snappy (~0.8s hover fill).
+ * Kinect-Adventures-inspired golden sun/compass hand cursor (~0.8s hover fill).
  * Finds any interactive DOM element marked with `data-gesture-target="true"`
- * and clicks it automatically once the circular ring fills.
+ * and clicks it automatically once the circular golden ring fills.
  */
 export const GestureCursor: React.FC<GestureCursorProps> = ({
   enabled,
@@ -99,7 +99,7 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
 
   if (!enabled || !pos.active) return null;
 
-  const radius = 28;
+  const radius = 27;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - progress);
 
@@ -111,23 +111,49 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
         top: `${pos.y * 100}%`,
       }}
     >
-      <div className="relative flex items-center justify-center w-18 h-18">
-        <svg className="w-18 h-18 -rotate-90 drop-shadow-[0_0_12px_rgba(163,230,53,0.65)]">
+      <div className="relative flex items-center justify-center w-20 h-20">
+        <svg
+          viewBox="0 0 80 80"
+          className="w-20 h-20 -rotate-90 drop-shadow-[0_4px_12px_rgba(58,27,7,0.55)]"
+        >
+          {/* Outer carved brass bezel */}
           <circle
-            cx="36"
-            cy="36"
-            r={radius}
-            fill="rgba(9, 17, 26, 0.55)"
-            stroke="rgba(255,255,255,0.28)"
-            strokeWidth="5"
+            cx="40"
+            cy="40"
+            r={radius + 4}
+            fill="rgba(58, 28, 8, 0.72)"
+            stroke="#ffe36e"
+            strokeWidth="2.5"
           />
+          {/* Compass cardinal ticks */}
+          <line x1="40" y1="6" x2="40" y2="11" stroke="#ffe36e" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="40" y1="69" x2="40" y2="74" stroke="#ffe36e" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="6" y1="40" x2="11" y2="40" stroke="#ffe36e" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="69" y1="40" x2="74" y2="40" stroke="#ffe36e" strokeWidth="2.5" strokeLinecap="round" />
+          {/* Warm cream inner medallion */}
           <circle
-            cx="36"
-            cy="36"
+            cx="40"
+            cy="40"
+            r={radius - 3}
+            fill={hovering ? 'rgba(255, 248, 220, 0.92)' : 'rgba(255, 248, 230, 0.78)'}
+          />
+          {/* Track ring */}
+          <circle
+            cx="40"
+            cy="40"
             r={radius}
             fill="none"
-            stroke={hovering ? '#bef264' : '#38bdf8'}
+            stroke="rgba(122, 68, 31, 0.45)"
             strokeWidth="6"
+          />
+          {/* Golden dwell progress arc */}
+          <circle
+            cx="40"
+            cy="40"
+            r={radius}
+            fill="none"
+            stroke={hovering ? '#22b155' : '#ffc82c'}
+            strokeWidth="6.5"
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
@@ -135,7 +161,9 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
         </svg>
         <Hand
           className={`absolute w-7 h-7 transition-transform ${
-            hovering ? 'text-lime-300 scale-110' : 'text-sky-200'
+            hovering
+              ? 'text-[#15803d] scale-115'
+              : 'text-[#7a441f]'
           }`}
         />
       </div>

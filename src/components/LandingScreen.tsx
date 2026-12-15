@@ -2,13 +2,14 @@ import React, { useState } from 'react';
 import {
   Camera,
   Play,
-  Sparkles,
+  Compass,
   Tv,
-  Smartphone,
+  ShieldCheck,
   Volume2,
   VolumeX,
   RefreshCw,
   AlertTriangle,
+  Sparkles,
 } from 'lucide-react';
 import type { CameraFacing } from '../types/game';
 import { poseEngine } from '../tracking/PoseEngine';
@@ -55,175 +56,146 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col justify-between p-6 sm:p-10 overflow-y-auto bg-[radial-gradient(ellipse_at_top,_#173a4c_0%,_#0b1a24_52%,_#060d14_100%)]">
-      {/* Decorative atmospheric glow */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-32 left-1/4 w-[32rem] h-[32rem] rounded-full bg-lime-400/15 blur-[110px]" />
-        <div className="absolute -bottom-32 right-1/4 w-[28rem] h-[28rem] rounded-full bg-amber-400/15 blur-[110px]" />
-      </div>
+    <div className="relative z-10 w-full h-full flex flex-col justify-between p-5 sm:p-8 lg:p-10 overflow-y-auto bg-transparent">
+      {/* Subtle warm left readability scrim so right 3D Avatar + sunlit dock stay crystal clear */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-r from-[#0b4f82]/45 via-[#0b4f82]/15 to-transparent"
+      />
 
-      {/* Top Bar */}
-      <header className="relative z-10 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-lime-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-lime-500/25">
-            <Sparkles className="w-6 h-6 text-slate-950" />
-          </div>
-          <div>
-            <div className="font-display text-xl sm:text-2xl font-bold tracking-wide text-white leading-none">
-              ADVENTURE MOTION
-            </div>
-            <div className="text-xs font-semibold tracking-widest uppercase text-lime-300/90 mt-0.5">
-              Browser Motion Party • v1.0
-            </div>
-          </div>
+      {/* Top Wooden Bar */}
+      <header className="relative z-10 flex items-center justify-between gap-4">
+        <div className="adv-wood-panel rounded-2xl px-7 py-2.5 flex items-center gap-2.5">
+          <Compass className="w-5 h-5 text-[#ffe36e] animate-adv-wave" />
+          <span className="font-display text-sm sm:text-base tracking-wider uppercase text-[#fff8e6]">
+            Expedition Basecamp
+          </span>
         </div>
 
         <button
           onClick={onToggleMute}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold transition cursor-pointer"
+          className="adv-btn adv-btn-wood px-4 py-2 text-sm"
         >
           {muted ? (
             <>
-              <VolumeX className="w-4 h-4 text-rose-400" />
+              <VolumeX className="w-4 h-4 text-[#ff8552]" />
               <span>Ton aus</span>
             </>
           ) : (
             <>
-              <Volume2 className="w-4 h-4 text-lime-300" />
+              <Volume2 className="w-4 h-4 text-[#ffe36e]" />
               <span>Ton an</span>
             </>
           )}
         </button>
       </header>
 
-      {/* Main Hero */}
-      <main className="relative z-10 max-w-5xl w-full mx-auto my-auto py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        <div className="lg:col-span-7 space-y-5">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-lime-400/15 border border-lime-400/35 text-lime-300 text-xs sm:text-sm font-bold tracking-wide uppercase">
-            <span>100 % Browser • Keine App • Smartphone + TV</span>
+      {/* Main Hero Area — Left/Center-Left (leaving right ~30% open for live waving 3D Avatar!) */}
+      <main className="relative z-10 w-full max-w-2xl my-auto py-4 space-y-5">
+        {/* Iconic Kinect Adventures!-Style Tilted Expedition Crest */}
+        <div className="space-y-3">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#ffc82c] border-[3px] border-[#522b11] shadow-lg -rotate-1">
+            <Sparkles className="w-4 h-4 text-[#522b11]" />
+            <span className="font-extrabold text-xs sm:text-sm uppercase tracking-wider text-[#3b200c]">
+              Reflex Ridge • River Rush • Bewegungsspiel
+            </span>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-6xl font-bold leading-[1.06] text-white">
-            Dein Wohnzimmer wird zur{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-lime-300 via-emerald-300 to-amber-300">
-              Abenteuer-Arena.
-            </span>
-          </h1>
+          <div className="relative inline-block -rotate-1 animate-adv-float">
+            <h1 className="adv-title-emboss text-5xl sm:text-7xl leading-[0.95] text-[#ffe36e] tracking-wide">
+              ADVENTURE
+              <span className="block text-[#fff8e6] text-4xl sm:text-6xl mt-0.5">
+                MOTION!
+              </span>
+            </h1>
+          </div>
+        </div>
 
-          <p className="text-slate-300 text-base sm:text-lg max-w-xl leading-relaxed">
-            Spiegele dein iPad, iPhone oder Android-Handy auf den TV, stell es
-            vor dich hin und steuere <strong className="text-white">Reflex Ridge</strong>{' '}
-            mit deinem ganzen Körper — inklusive automatischer Action-Highlight-Fotos!
+        {/* Tactile Parchment Expedition Brief */}
+        <div className="adv-parchment-card rounded-3xl p-5 sm:p-6 max-w-xl space-y-4">
+          <p className="text-[#3b200c] font-bold text-base sm:text-lg leading-snug">
+            Springe, ducke dich und lenke mit deinem ganzen Körper! Spiele per{' '}
+            <span className="text-[#0b6fb8] font-extrabold">Kamera am TV</span>{' '}
+            oder sofort im{' '}
+            <span className="text-[#15803d] font-extrabold">
+              Demo-Modus (Tastatur &amp; Touch)
+            </span>
+            .
           </p>
 
-          {/* Camera Facing Toggle + CTA Buttons */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          {/* Giant Chunky 3D Arcade Action Buttons */}
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
             <button
               onClick={handleStartCamera}
               disabled={!!loadingMsg}
-              className="flex items-center gap-3 px-7 py-4 rounded-2xl bg-gradient-to-r from-lime-400 to-emerald-400 hover:from-lime-300 hover:to-emerald-300 text-slate-950 font-extrabold text-lg shadow-xl shadow-lime-500/25 transition active:scale-95 disabled:opacity-60 cursor-pointer"
+              className="adv-btn adv-btn-gold px-7 py-4 text-xl sm:text-2xl flex-1 min-w-[220px]"
             >
-              <Camera className="w-6 h-6" />
-              <span>{loadingMsg ?? 'Mit Kamera starten'}</span>
-            </button>
-
-            <button
-              onClick={() =>
-                setFacing((prev) => (prev === 'user' ? 'environment' : 'user'))
-              }
-              disabled={!!loadingMsg}
-              className="flex items-center gap-2 px-5 py-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold transition cursor-pointer"
-              title="Kamera wechseln"
-            >
-              <RefreshCw className="w-5 h-5 text-lime-300" />
-              <span>{facing === 'user' ? 'Frontkamera' : 'Rückkamera (Weitwinkel)'}</span>
+              <Camera className="w-6 h-6 shrink-0" />
+              <span>{loadingMsg ?? 'KAMERA STARTEN'}</span>
             </button>
 
             <button
               onClick={handleStartDemo}
               disabled={!!loadingMsg}
-              className="flex items-center gap-2 px-5 py-4 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600/60 text-slate-200 font-semibold transition cursor-pointer"
+              className="adv-btn adv-btn-sky px-6 py-4 text-lg sm:text-xl"
             >
-              <Play className="w-5 h-5 text-amber-300" />
-              <span>Demo-Modus (Tastatur)</span>
+              <Play className="w-5 h-5 fill-white shrink-0" />
+              <span>DEMO-MODUS</span>
             </button>
           </div>
 
+          {/* Compact Camera Facing Switch */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t-2 border-[#c99d62]/40">
+            <button
+              onClick={() =>
+                setFacing((prev) => (prev === 'user' ? 'environment' : 'user'))
+              }
+              disabled={!!loadingMsg}
+              className="adv-btn adv-btn-parchment px-3.5 py-2 text-xs sm:text-sm"
+              title="Kamera wechseln"
+            >
+              <RefreshCw className="w-4 h-4 text-[#7a441f]" />
+              <span>
+                {facing === 'user'
+                  ? 'Frontkamera'
+                  : 'Rückkamera (Weitwinkel)'}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-3 text-xs font-extrabold text-[#6f4627]">
+              <span className="inline-flex items-center gap-1">
+                <Tv className="w-4 h-4 text-[#e88c14]" />
+                AirPlay / TV-ready
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <ShieldCheck className="w-4 h-4 text-[#15803d]" />
+                100% Lokal
+              </span>
+            </div>
+          </div>
+
           {errorMsg && (
-            <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-sm">
-              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
+            <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#f05a28]/15 border-2 border-[#cc3a10] text-[#5e1502] text-sm font-bold">
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-[#cc3a10]" />
               <div>
-                <div className="font-bold">Kamera-Hinweis</div>
-                <div>{errorMsg}</div>
-                <div className="text-xs text-rose-300/80 mt-1">
-                  Tipp: Du kannst jederzeit oben auf „Demo-Modus (Tastatur)“
-                  klicken, um das Spiel sofort zu testen.
+                <div className="font-extrabold">Kamera-Hinweis</div>
+                <div className="font-semibold">{errorMsg}</div>
+                <div className="text-xs mt-1 text-[#7a441f]">
+                  Tipp: Klicke einfach auf „DEMO-MODUS“, um sofort mit Tastatur
+                  oder Touch zu spielen!
                 </div>
               </div>
             </div>
           )}
         </div>
-
-        {/* Right Side: TV Mirroring Quick-Setup Card */}
-        <div className="lg:col-span-5">
-          <div className="adventure-card rounded-3xl p-6 space-y-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center">
-                <Tv className="w-5 h-5 text-amber-300" />
-              </div>
-              <div>
-                <h2 className="font-display text-xl font-bold text-white">
-                  So spielst du am TV
-                </h2>
-                <p className="text-xs text-slate-400">
-                  In 30 Sekunden startklar
-                </p>
-              </div>
-            </div>
-
-            <ol className="space-y-3.5 text-sm text-slate-200">
-              <li className="flex items-start gap-3">
-                <span className="w-6 h-6 rounded-full bg-lime-400 text-slate-950 font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
-                  1
-                </span>
-                <span>
-                  Spiegele dein <strong>iPad / Handy im Querformat</strong> per
-                  AirPlay, Cast oder HDMI auf den Fernseher.
-                </span>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="w-6 h-6 rounded-full bg-lime-400 text-slate-950 font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
-                  2
-                </span>
-                <span>
-                  Stelle das Gerät unter den TV (ca. <strong>2–2,5 m</strong>{' '}
-                  Abstand), sodass dein ganzer Körper sichtbar ist.
-                </span>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="w-6 h-6 rounded-full bg-lime-400 text-slate-950 font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
-                  3
-                </span>
-                <span>
-                  Hebe eine Hand zum <strong>Gesten-Menü</strong> (0,8 s halten
-                  = Klick) — oder tippe direkt am Bildschirm.
-                </span>
-              </li>
-            </ol>
-
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-sky-400/10 border border-sky-400/25 text-xs text-sky-200">
-              <Smartphone className="w-4 h-4 shrink-0 text-sky-300" />
-              <span>
-                100 % lokal auf deinem Gerät — kein Kamera-Video verlässt jemals
-                deinen Browser.
-              </span>
-            </div>
-          </div>
-        </div>
       </main>
 
-      <footer className="relative z-10 text-center text-xs text-slate-500">
-        Tipp für Demo-Modus: Pfeiltasten / WASD zum Lehnen, Springen & Ducken • Maus für Gesten-Cursor
+      {/* Bottom Expedition Sign Strip */}
+      <footer className="relative z-10 flex items-center justify-start">
+        <div className="adv-wood-panel rounded-xl px-7 py-2 text-xs font-bold text-[#fff8e6]/95">
+          Steuerung: Körper per Kamera • Touch-Wischen (← → ↑ ↓) • Tastatur
+          (Pfeiltasten / WASD / Space)
+        </div>
       </footer>
     </div>
   );

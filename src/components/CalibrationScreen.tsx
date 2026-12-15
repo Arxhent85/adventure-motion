@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw, ArrowRight, UserCheck } from 'lucide-react';
+import {
+  CheckCircle2,
+  RefreshCw,
+  ArrowRight,
+  UserCheck,
+  ArrowLeft,
+} from 'lucide-react';
 import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
 import { CameraPiP } from './CameraPiP';
@@ -58,82 +64,91 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-[radial-gradient(ellipse_at_center,_#163747_0%,_#09141d_70%)]">
-      <div className="max-w-3xl w-full adventure-card rounded-3xl p-6 sm:p-8 flex flex-col items-center text-center gap-5">
-        <div className="flex items-center gap-2.5 text-lime-300 font-bold text-sm uppercase tracking-widest">
-          <UserCheck className="w-5 h-5" />
-          <span>Schnell-Kalibrierung (2 Sekunden)</span>
-        </div>
-
-        <h2 className="font-display text-3xl sm:text-4xl font-bold text-white">
-          {done
-            ? 'Perfekt erkannt!'
-            : detected
-              ? 'Kurz gerade stehen bleiben...'
-              : 'Stell dich ins Kamerabild'}
-        </h2>
-
-        <p className="text-slate-300 text-sm sm:text-base max-w-lg">
-          Achte darauf, dass dein Kopf und deine Beine im gestrichelten Rahmen
-          sind. So erkennen wir deine genaue Stehhöhe für Ducken & Springen.
-        </p>
-
-        {/* Live Camera + Skeleton Guide */}
-        <div className="relative w-full flex justify-center">
-          <CameraPiP visible size="lg" />
-          {done && (
-            <div className="absolute inset-0 flex items-center justify-center bg-lime-500/25 backdrop-blur-[2px] rounded-2xl">
-              <div className="flex items-center gap-3 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-lime-400 text-lime-300 font-display text-2xl font-bold shadow-2xl">
-                <CheckCircle2 className="w-8 h-8" />
-                <span>Kalibriert!</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Progress Bar */}
-        <div className="w-full max-w-md space-y-1.5">
-          <div className="h-3.5 w-full rounded-full bg-slate-800 overflow-hidden border border-white/10">
-            <div
-              className="h-full bg-gradient-to-r from-lime-400 to-emerald-400 transition-all duration-100"
-              style={{ width: `${Math.round(holdProgress * 100)}%` }}
-            />
+    <div className="relative z-10 w-full h-full flex flex-col items-center justify-center p-5 sm:p-8 overflow-y-auto bg-transparent">
+      <div className="max-w-2xl w-full space-y-4">
+        {/* Carved Wooden Sign Header */}
+        <div className="adv-wood-panel rounded-3xl px-6 py-4 text-center">
+          <div className="inline-flex items-center gap-2 text-[#ffe36e] font-extrabold text-xs uppercase tracking-widest">
+            <UserCheck className="w-4 h-4" />
+            <span>Expeditions-Check • 2 Sekunden</span>
           </div>
-          <div className="text-xs font-semibold text-slate-400">
+          <h2 className="adv-title-emboss-sm text-3xl sm:text-4xl text-[#fff8e6] mt-1">
             {done
-              ? 'Weiter zum Abenteuer-Menü...'
+              ? 'Perfekt erkannt!'
               : detected
-                ? `Haltung wird gespeichert (${Math.round(holdProgress * 100)}%)`
-                : 'Warte auf Spieler im Bild...'}
-          </div>
+                ? 'Kurz gerade stehen bleiben...'
+                : 'Stell dich ins Kamerabild'}
+          </h2>
         </div>
 
-        {/* Actions */}
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-          {!poseEngine.isDemoMode() && (
+        {/* Warm Parchment Calibration Card */}
+        <div className="adv-parchment-card rounded-3xl p-5 sm:p-7 flex flex-col items-center text-center gap-5">
+          <p className="text-[#3b200c] font-bold text-sm sm:text-base max-w-lg">
+            Achte darauf, dass dein Kopf und deine Beine im Rahmen sichtbar
+            sind. So erkennt das Spiel deine genaue Stehhöhe für Ducken &amp;
+            Springen.
+          </p>
+
+          {/* Live Camera + Skeleton Guide */}
+          <div className="relative w-full flex justify-center">
+            <div className="p-2 rounded-2xl bg-[#522b11] border-[3px] border-[#3a1c08] shadow-xl">
+              <CameraPiP visible size="lg" />
+            </div>
+            {done && (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="adv-btn adv-btn-emerald px-6 py-3 text-2xl animate-adv-stamp pointer-events-none">
+                  <CheckCircle2 className="w-7 h-7" />
+                  <span>KALIBRIERT!</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Chunky Wooden Progress Bar */}
+          <div className="w-full max-w-md space-y-1.5">
+            <div className="h-5 w-full rounded-full bg-[#522b11] overflow-hidden border-[3px] border-[#3a1c08] p-0.5 shadow-inner">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#ffc82c] via-[#43db74] to-[#22b155] transition-all duration-100"
+                style={{ width: `${Math.round(holdProgress * 100)}%` }}
+              />
+            </div>
+            <div className="text-xs font-extrabold text-[#6f4627]">
+              {done
+                ? 'Weiter zum Expedition Basecamp...'
+                : detected
+                  ? `Haltung wird gespeichert (${Math.round(holdProgress * 100)}%)`
+                  : 'Warte auf Abenteurer im Bild...'}
+            </div>
+          </div>
+
+          {/* Physical Arcade Actions */}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
-              onClick={() => void poseEngine.switchCamera()}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold cursor-pointer"
+              onClick={onBack}
+              className="adv-btn adv-btn-wood px-4 py-2.5 text-sm"
             >
-              <RefreshCw className="w-4 h-4 text-lime-300" />
-              <span>Kamera wechseln</span>
+              <ArrowLeft className="w-4 h-4" />
+              <span>Zurück</span>
             </button>
-          )}
 
-          <button
-            onClick={handleManualCalibrate}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-sm font-extrabold cursor-pointer"
-          >
-            <span>Jetzt übernehmen</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+            {!poseEngine.isDemoMode() && (
+              <button
+                onClick={() => void poseEngine.switchCamera()}
+                className="adv-btn adv-btn-parchment px-4 py-2.5 text-sm"
+              >
+                <RefreshCw className="w-4 h-4 text-[#7a441f]" />
+                <span>Kamera wechseln</span>
+              </button>
+            )}
 
-          <button
-            onClick={onBack}
-            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold cursor-pointer"
-          >
-            Zurück
-          </button>
+            <button
+              onClick={handleManualCalibrate}
+              className="adv-btn adv-btn-emerald px-6 py-2.5 text-base"
+            >
+              <span>JETZT ÜBERNEHMEN</span>
+              <ArrowRight className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

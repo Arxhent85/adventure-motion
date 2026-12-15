@@ -157,10 +157,19 @@ export class PoseEngine {
   private fpsFrames = 0;
   private fpsLastCheck = performance.now();
 
-  // Demo keyboard/mouse controls
+  // Demo keyboard/mouse & Touch swipe controls
   private demoKeys = new Set<string>();
   private demoMouse = { x: 0.65, y: 0.4 };
   private demoJumpUntil = 0;
+  private touchDuckUntil = 0;
+  private touchLane: -1 | 0 | 1 = 0; // -1 = left, 0 = center, +1 = right
+  private touchOverrideUntil = 0;
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchStartTime = 0;
+  private touchTracking = false;
+  private touchHandledSwipe = false;
+  private touchListenersAttached = false;
 
   public onUpdate(cb: (state: PoseState) => void): () => void {
     this.listeners.add(cb);
@@ -260,12 +269,14 @@ export class PoseEngine {
 
     await this.initModel(onProgress);
     this.resetFilters();
+    this.attachTouchListeners();
     this.startLoop();
   }
 
   public startDemoMode(): void {
     this.stopCameraStream();
     this.demoMode = true;
+    this.touchLane = 0;
     this.calibration = {
       standingShoulderY: 0.32,
       standingHipY: 0.55,
@@ -275,6 +286,7 @@ export class PoseEngine {
       calibratedAt: Date.now(),
     };
     this.attachDemoListeners();
+    this.attachTouchListeners();
     this.startLoop();
   }
 
@@ -399,12 +411,18 @@ export class PoseEngine {
   }
 
   private updateDemoPose(now: number): void {
-    let targetLean = 0;
-    if (this.demoKeys.has('ArrowLeft') || this.demoKeys.has('KeyA')) targetLean -= 0.9;
-    if (this.demoKeys.has('ArrowRight') || this.demoKeys.has('KeyD')) targetLean += 0.9;
+    let targetLean = this.touchLane * 0.92;
+    if (this.demoKeys.has('ArrowLeft') || this.demoKeys.has('KeyA')) {
+      targetLean = -0.92;
+      this.touchLane = 0;
+    } else if (this.demoKeys.has('ArrowRight') || this.demoKeys.has('KeyD')) {
+      targetLean = 0.92;
+      this.touchLane = 0;
+    }
 
     let stance: Stance = 'standing';
     if (
+      now < this.touchDuckUntil ||
       this.demoKeys.has('ArrowDown') ||
       this.demoKeys.has('KeyS') ||
       this.demoKeys.has('ControlLeft')
@@ -438,7 +456,7 @@ export class PoseEngine {
       duckAmount: stance === 'ducking' ? 1 : 0,
       armsSpread: stance === 'jumping',
       cursor: {
-        active: true,
+        active: !this.touchTracking && now > this.touchOverrideUntil,
         x: this.demoMouse.x,
         y: this.demoMouse.y,
         hand: 'right',
@@ -545,14 +563,32 @@ export class PoseEngine {
       lWri.y < hipY + 0.12 &&
       (!rightRaised || rWri.y > hipY - 0.02);
 
+    // Allow touch swipe override even while camera mode is active
+    const touchOverrideActive = now < this.touchOverrideUntil;
+    const finalLeanX = touchOverrideActive
+      ? this.leanFilter.filter(this.touchLane * 0.92, now)
+      : leanX;
+    let finalStance = stance;
+    let finalJumpHeight = jumpHeight;
+    let finalDuckAmount = duckAmount;
+    if (now < this.touchDuckUntil) {
+      finalStance = 'ducking';
+      finalDuckAmount = 1;
+      finalJumpHeight = 0;
+    } else if (now < this.demoJumpUntil) {
+      finalStance = 'jumping';
+      finalJumpHeight = 1;
+      finalDuckAmount = 0;
+    }
+
     this.state = {
       detected: true,
       demoMode: false,
       landmarks: lm,
-      leanX,
-      stance,
-      jumpHeight,
-      duckAmount,
+      leanX: finalLeanX,
+      stance: finalStance,
+      jumpHeight: finalJumpHeight,
+      duckAmount: finalDuckAmount,
       armsSpread,
       cursor: {
         active: cursorActive,
@@ -601,6 +637,97 @@ export class PoseEngine {
     };
   };
 
+  public triggerSwipe(direction: 'left' | 'right' | 'up' | 'down'): void {
+    const now = performance.now();
+    this.touchOverrideUntil = now + 2600;
+
+    if (direction === 'left') {
+      this.touchLane = Math.max(-1, this.touchLane - 1) as -1 | 0 | 1;
+    } else if (direction === 'right') {
+      this.touchLane = Math.min(1, this.touchLane + 1) as -1 | 0 | 1;
+    } else if (direction === 'up') {
+      this.touchDuckUntil = 0;
+      this.demoJumpUntil = now + 580;
+    } else if (direction === 'down') {
+      this.demoJumpUntil = 0;
+      this.touchDuckUntil = now + 720;
+    }
+  }
+
+  public resetTouchLane(): void {
+    this.touchLane = 0;
+    this.demoJumpUntil = 0;
+    this.touchDuckUntil = 0;
+  }
+
+  private handleTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, [role="button"]')) return;
+
+    const t = e.touches[0];
+    this.touchStartX = t.clientX;
+    this.touchStartY = t.clientY;
+    this.touchStartTime = performance.now();
+    this.touchTracking = true;
+    this.touchHandledSwipe = false;
+  };
+
+  private handleTouchMove = (e: TouchEvent) => {
+    if (!this.touchTracking || this.touchHandledSwipe || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - this.touchStartX;
+    const dy = t.clientY - this.touchStartY;
+    const threshold = 32;
+
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+
+    // Trigger immediately during the swipe for zero-latency arcade responsiveness!
+    this.touchHandledSwipe = true;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      this.triggerSwipe(dx > 0 ? 'right' : 'left');
+    } else {
+      this.triggerSwipe(dy > 0 ? 'down' : 'up');
+    }
+  };
+
+  private handleTouchEnd = (e: TouchEvent) => {
+    if (!this.touchTracking) return;
+    if (!this.touchHandledSwipe && e.changedTouches.length > 0) {
+      const t = e.changedTouches[0];
+      const dx = t.clientX - this.touchStartX;
+      const dy = t.clientY - this.touchStartY;
+      const elapsed = performance.now() - this.touchStartTime;
+      if (elapsed < 450 && (Math.abs(dx) > 22 || Math.abs(dy) > 22)) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+          this.triggerSwipe(dx > 0 ? 'right' : 'left');
+        } else {
+          this.triggerSwipe(dy > 0 ? 'down' : 'up');
+        }
+      }
+    }
+    this.touchTracking = false;
+    this.touchHandledSwipe = false;
+  };
+
+  private attachTouchListeners(): void {
+    if (this.touchListenersAttached) return;
+    this.touchListenersAttached = true;
+    window.addEventListener('touchstart', this.handleTouchStart, { passive: true });
+    window.addEventListener('touchmove', this.handleTouchMove, { passive: true });
+    window.addEventListener('touchend', this.handleTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', this.handleTouchEnd, { passive: true });
+  }
+
+  private detachTouchListeners(): void {
+    if (!this.touchListenersAttached) return;
+    this.touchListenersAttached = false;
+    window.removeEventListener('touchstart', this.handleTouchStart);
+    window.removeEventListener('touchmove', this.handleTouchMove);
+    window.removeEventListener('touchend', this.handleTouchEnd);
+    window.removeEventListener('touchcancel', this.handleTouchEnd);
+  }
+
   private attachDemoListeners(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -626,6 +753,7 @@ export class PoseEngine {
   public destroy(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachDemoListeners();
+    this.detachTouchListeners();
     this.stopCameraStream();
     this.landmarker?.close();
     this.landmarker = null;

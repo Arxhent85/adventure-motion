@@ -12,10 +12,12 @@ import {
   type TrackDifficulty,
 } from './types/game';
 import { soundEngine } from './audio/SoundEngine';
+import { poseEngine } from './tracking/PoseEngine';
 import { highlightEngine } from './photos/HighlightEngine';
 import type { MiniGameScene } from './three/MiniGameScene';
 import { ReflexRidgeScene } from './three/ReflexRidgeScene';
 import { RiverRushScene } from './three/RiverRushScene';
+import { MenuBackdrop3D } from './components/MenuBackdrop3D';
 import { GestureCursor } from './components/GestureCursor';
 import { LandingScreen } from './components/LandingScreen';
 import { CalibrationScreen } from './components/CalibrationScreen';
@@ -101,6 +103,7 @@ export const App: React.FC = () => {
       if (disciplineOverride) {
         setSelectedDiscipline(disciplineOverride);
       }
+      poseEngine.resetTouchLane();
       setPendingStart(false);
       setHud(createInitialHud(target));
       setRunNonce((n) => n + 1);
@@ -122,9 +125,8 @@ export const App: React.FC = () => {
       }
       soundEngine.unlock();
       if (isLandscapeViewport()) {
-        void enterLandscapeFullscreen().finally(() => {
-          launchDisciplineNow(target);
-        });
+        void enterLandscapeFullscreen();
+        launchDisciplineNow(target);
       } else {
         setPendingStart(true);
       }
@@ -208,7 +210,17 @@ export const App: React.FC = () => {
   const activeDisciplineInfo = getDisciplineInfo(selectedDiscipline);
 
   return (
-    <div className="relative w-full h-[100dvh] overflow-hidden bg-slate-950">
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#1aa7ec]">
+      {/* Live 3D Sunlit Expedition Basecamp + Real 3D Hero Avatar behind all menus */}
+      {screen !== 'playing' && (
+        <MenuBackdrop3D
+          mode={screen}
+          avatarPreset={selectedAvatar}
+          selectedDiscipline={selectedDiscipline}
+          celebrating={screen === 'summary'}
+        />
+      )}
+
       <GestureCursor enabled={gestureCursorEnabled} />
 
       {/* Landscape + Fullscreen Gate before starting OR if rotated to portrait mid-game */}
@@ -258,7 +270,7 @@ export const App: React.FC = () => {
       )}
 
       {screen === 'playing' && (
-        <div className="relative w-full h-full">
+        <div className="relative z-10 w-full h-full">
           <div ref={canvasContainerRef} className="w-full h-full" />
           <ReflexRidgeHUD
             hud={hud}

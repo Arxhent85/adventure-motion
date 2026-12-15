@@ -1,5 +1,37 @@
 @import "tailwindcss";
 
+:root {
+  /* Sunlit Kinect Adventures! Expedition Palette */
+  --adv-sky: #1aa7ec;
+  --adv-sky-deep: #0b6fb8;
+  --adv-sky-light: #7ed6ff;
+
+  --adv-cream: #fff8e6;
+  --adv-parchment: #f5e6c4;
+  --adv-parchment-edge: #c99d62;
+
+  --adv-wood-light: #9b5a2a;
+  --adv-wood: #7a441f;
+  --adv-wood-dark: #522b11;
+  --adv-wood-border: #3a1c08;
+
+  --adv-gold: #ffc82c;
+  --adv-gold-deep: #e88c14;
+  --adv-gold-lip: #a85605;
+
+  --adv-emerald: #22b155;
+  --adv-emerald-deep: #15803d;
+  --adv-emerald-lip: #0c5425;
+
+  --adv-coral: #f05a28;
+  --adv-coral-deep: #cc3a10;
+  --adv-coral-lip: #8a2306;
+
+  --adv-brass: #f5c84c;
+  --adv-ink: #3b200c;
+  --adv-ink-muted: #6f4627;
+}
+
 @layer base {
   html,
   body,
@@ -10,40 +42,278 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    font-family: 'Outfit', system-ui, -apple-system, sans-serif;
-    background-color: #09111a;
+    font-family: 'Nunito', system-ui, -apple-system, sans-serif;
+    background-color: var(--adv-sky);
+    color: var(--adv-ink);
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
   }
 }
 
+/* Chunky chiseled expedition display font */
 .font-display {
-  font-family: 'Fredoka', 'Outfit', system-ui, sans-serif;
+  font-family: 'Lilita One', 'Fredoka', system-ui, sans-serif;
+  letter-spacing: 0.02em;
 }
 
-/* Adventure stitched badge border */
+.font-adventure {
+  font-family: 'Fredoka', 'Nunito', system-ui, sans-serif;
+}
+
+/* Iconic bold adventure title outline & 3D dark-brown extrusion */
+.adv-title-emboss {
+  font-family: 'Lilita One', 'Fredoka', system-ui, sans-serif;
+  letter-spacing: 0.025em;
+  -webkit-text-stroke: 2.5px #3a1b07;
+  paint-order: stroke fill;
+  text-shadow:
+    0 3px 0 #3a1b07,
+    0 5px 0 rgba(58, 27, 7, 0.55),
+    0 10px 22px rgba(24, 11, 2, 0.42);
+}
+
+.adv-title-emboss-sm {
+  font-family: 'Lilita One', 'Fredoka', system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 1.5px #3a1b07;
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 0 #3a1b07,
+    0 4px 10px rgba(24, 11, 2, 0.35);
+}
+
+/* Carved wooden trail-signboard panel with wood grain & brass corner rivets */
+.adv-wood-panel {
+  position: relative;
+  color: var(--adv-cream);
+  background-color: var(--adv-wood);
+  background-image:
+    /* 4 corner brass rivets */
+    radial-gradient(circle at 14px 14px, #ffe680 0 2.5px, #b87914 3px 5.5px, #3a1c08 6px 7px, transparent 7.5px),
+    radial-gradient(circle at calc(100% - 14px) 14px, #ffe680 0 2.5px, #b87914 3px 5.5px, #3a1c08 6px 7px, transparent 7.5px),
+    radial-gradient(circle at 14px calc(100% - 14px), #ffe680 0 2.5px, #b87914 3px 5.5px, #3a1c08 6px 7px, transparent 7.5px),
+    radial-gradient(circle at calc(100% - 14px) calc(100% - 14px), #ffe680 0 2.5px, #b87914 3px 5.5px, #3a1c08 6px 7px, transparent 7.5px),
+    /* Subtle horizontal timber grain */
+    repeating-linear-gradient(
+      178deg,
+      rgba(255, 224, 175, 0.06) 0px,
+      rgba(255, 224, 175, 0.06) 3px,
+      rgba(42, 18, 5, 0.14) 3px,
+      rgba(42, 18, 5, 0.14) 9px,
+      transparent 9px,
+      transparent 16px
+    ),
+    /* Warm carved timber base gradient */
+    linear-gradient(180deg, #985728 0%, #7a441f 48%, #5b3013 100%);
+  border: 3px solid var(--adv-wood-border);
+  border-bottom-width: 6px;
+  box-shadow:
+    0 12px 28px rgba(32, 16, 4, 0.42),
+    inset 0 2px 0 rgba(255, 232, 188, 0.38),
+    inset 0 -3px 0 rgba(36, 15, 4, 0.45);
+}
+
+/* Tactile warm cream expedition parchment / postcard surface */
+.adv-parchment-card,
+.adventure-card {
+  position: relative;
+  color: var(--adv-ink);
+  background-color: var(--adv-cream);
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(168, 124, 68, 0.03) 0px,
+      rgba(168, 124, 68, 0.03) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    linear-gradient(165deg, #fffbf0 0%, #fff4d8 52%, #f3dfb6 100%);
+  border: 3px solid #9c642e;
+  border-bottom-width: 6px;
+  box-shadow:
+    0 14px 32px rgba(40, 20, 4, 0.28),
+    inset 0 2px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -2px 0 rgba(168, 114, 52, 0.22);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.adv-parchment-card-interactive:hover,
+.adv-parchment-card-interactive[data-gesture-hover="true"] {
+  border-color: var(--adv-gold-deep);
+  transform: translateY(-4px) scale(1.015);
+  box-shadow:
+    0 18px 36px rgba(40, 20, 4, 0.34),
+    0 0 0 4px rgba(255, 200, 44, 0.55),
+    inset 0 2px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Chunky 3D physical arcade buttons */
+.adv-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: 'Lilita One', 'Fredoka', system-ui, sans-serif;
+  letter-spacing: 0.03em;
+  border-width: 3px;
+  border-bottom-width: 6px;
+  border-radius: 1rem;
+  cursor: pointer;
+  transition:
+    transform 0.1s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.12s ease,
+    box-shadow 0.12s ease,
+    border-bottom-width 0.1s ease;
+  box-shadow:
+    0 8px 18px rgba(32, 16, 4, 0.32),
+    inset 0 3px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.14);
+}
+
+.adv-btn:hover:not(:disabled),
+.adv-btn[data-gesture-hover="true"]:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-2px) scale(1.02);
+  box-shadow:
+    0 12px 24px rgba(32, 16, 4, 0.36),
+    0 0 0 4px rgba(255, 224, 102, 0.55),
+    inset 0 3px 0 rgba(255, 255, 255, 0.58);
+}
+
+.adv-btn:active:not(:disabled) {
+  transform: translateY(3px) scale(0.985);
+  border-bottom-width: 3px;
+  box-shadow:
+    0 3px 8px rgba(32, 16, 4, 0.3),
+    inset 0 2px 0 rgba(255, 255, 255, 0.3);
+}
+
+.adv-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.adv-btn-gold {
+  color: #3a1b07;
+  background: linear-gradient(180deg, #ffe36e 0%, #ffc82c 50%, #eb9310 100%);
+  border-color: #8f4904;
+  border-bottom-color: #6b3402;
+  text-shadow: 0 1px 0 rgba(255, 248, 210, 0.75);
+}
+
+.adv-btn-emerald {
+  color: #ffffff;
+  background: linear-gradient(180deg, #43db74 0%, #22b155 52%, #15823c 100%);
+  border-color: #0e5a29;
+  border-bottom-color: #083d1a;
+  text-shadow: 0 2px 0 rgba(8, 56, 24, 0.75);
+}
+
+.adv-btn-sky {
+  color: #ffffff;
+  background: linear-gradient(180deg, #52ccff 0%, #1aa7ec 52%, #0c78be 100%);
+  border-color: #084f84;
+  border-bottom-color: #05355b;
+  text-shadow: 0 2px 0 rgba(5, 48, 84, 0.75);
+}
+
+.adv-btn-coral {
+  color: #ffffff;
+  background: linear-gradient(180deg, #ff8552 0%, #f05a28 52%, #c93910 100%);
+  border-color: #852105;
+  border-bottom-color: #5e1502;
+  text-shadow: 0 2px 0 rgba(88, 20, 4, 0.75);
+}
+
+.adv-btn-wood {
+  color: var(--adv-cream);
+  background: linear-gradient(180deg, #9d5c2c 0%, #7a441f 52%, #592e12 100%);
+  border-color: #3a1c08;
+  border-bottom-color: #241003;
+  text-shadow: 0 2px 0 rgba(36, 15, 4, 0.85);
+}
+
+.adv-btn-parchment {
+  color: var(--adv-ink);
+  background: linear-gradient(180deg, #fffdf5 0%, #f7e9c8 58%, #e8d0a0 100%);
+  border-color: #9c6a34;
+  border-bottom-color: #70471c;
+}
+
+/* Expedition stitched badge & polaroid photo print */
 .adventure-badge {
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.45),
-    inset 0 2px 0 rgba(255, 255, 255, 0.25);
+    0 8px 20px rgba(42, 20, 4, 0.3),
+    inset 0 2px 0 rgba(255, 255, 255, 0.45);
 }
 
-.adventure-card {
-  background: linear-gradient(155deg, rgba(16, 36, 46, 0.92), rgba(10, 22, 32, 0.96));
-  border: 2px solid rgba(163, 230, 53, 0.35);
+.adv-polaroid {
+  position: relative;
+  background: linear-gradient(180deg, #ffffff 0%, #fcf7eb 100%);
+  padding: 0.6rem 0.6rem 1rem 0.6rem;
+  border-radius: 0.55rem;
+  border: 2px solid #dfcca6;
   box-shadow:
-    0 14px 35px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 12px 24px rgba(38, 18, 4, 0.34),
+    0 2px 5px rgba(38, 18, 4, 0.18);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
 }
 
-.adventure-card:hover,
-.adventure-card[data-gesture-hover="true"] {
-  border-color: rgba(190, 242, 100, 0.95);
-  transform: translateY(-4px) scale(1.02);
-  box-shadow:
-    0 18px 42px rgba(132, 204, 22, 0.25),
-    0 0 0 3px rgba(190, 242, 100, 0.35);
+.adv-polaroid::before {
+  content: '';
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 66px;
+  height: 20px;
+  transform: translateX(-50%) rotate(-2deg);
+  background: rgba(255, 238, 178, 0.82);
+  border: 1px solid rgba(196, 160, 92, 0.45);
+  box-shadow: 0 2px 5px rgba(40, 20, 4, 0.18);
+  pointer-events: none;
+}
+
+.adv-polaroid:hover {
+  transform: translateY(-6px) rotate(0deg) scale(1.03) !important;
+  box-shadow: 0 18px 34px rgba(38, 18, 4, 0.42);
+}
+
+/* Playful expedition motion keyframes */
+@keyframes adv-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes adv-wave {
+  0%,
+  100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes adv-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.55) rotate(-9deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.95) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
 }
 
 @keyframes pulse-ring {
@@ -59,6 +329,18 @@
     transform: scale(0.95);
     opacity: 0.85;
   }
+}
+
+.animate-adv-float {
+  animation: adv-float 3.2s ease-in-out infinite;
+}
+
+.animate-adv-wave {
+  animation: adv-wave 2.6s ease-in-out infinite;
+}
+
+.animate-adv-stamp {
+  animation: adv-stamp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-pulse-ring {

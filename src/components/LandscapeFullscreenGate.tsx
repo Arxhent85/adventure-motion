@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2, RotateCw, ArrowLeft, Smartphone, Mountain, Waves } from 'lucide-react';
+import {
+  Maximize2,
+  RotateCw,
+  ArrowLeft,
+  Smartphone,
+  Mountain,
+  Waves,
+} from 'lucide-react';
 import type { PlayableDisciplineId } from '../types/game';
 import {
   enterLandscapeFullscreen,
@@ -31,8 +38,7 @@ const DISCIPLINE_HINTS: Record<PlayableDisciplineId, string> = {
 
 /**
  * Prompts the player to rotate their smartphone/tablet to landscape after
- * choosing their game/mode, and automatically launches true fullscreen
- * (hiding browser chrome) once in landscape.
+ * choosing their game/mode, and launches fullscreen once in landscape.
  */
 export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = ({
   active,
@@ -45,15 +51,7 @@ export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = (
   const [needsTapForFullscreen, setNeedsTapForFullscreen] = useState(false);
 
   const isRiver = discipline === 'river-rush';
-  const accentText = isRiver ? 'text-cyan-300' : 'text-lime-300';
-  const accentBox = isRiver
-    ? 'bg-cyan-400/15 border-cyan-400/40'
-    : 'bg-lime-400/15 border-lime-400/40';
-  const accentButton = isRiver
-    ? 'from-cyan-400 to-teal-400 shadow-cyan-500/25'
-    : 'from-lime-400 to-emerald-400 shadow-lime-500/25';
 
-  // Listen for orientation & resize changes
   useEffect(() => {
     if (!active) return;
 
@@ -71,7 +69,6 @@ export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = (
     };
   }, [active]);
 
-  // As soon as device rotates into landscape, try entering fullscreen automatically
   useEffect(() => {
     if (!active || !landscape) {
       setNeedsTapForFullscreen(false);
@@ -84,10 +81,8 @@ export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = (
       if (cancelled) return;
 
       if (entered || !supportsFullscreenApi()) {
-        // Fullscreen active (or iPhone Safari where FS API isn't exposed -> proceed in clean 100dvh landscape)
         onReady();
       } else {
-        // Browser blocked automatic fullscreen after orientation change -> ask for 1 quick tap
         setNeedsTapForFullscreen(true);
       }
     };
@@ -108,95 +103,105 @@ export const LandscapeFullscreenGate: React.FC<LandscapeFullscreenGateProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-[radial-gradient(ellipse_at_center,_#163d4f_0%,_#08131c_75%)] text-center">
-      <div className="adventure-card rounded-3xl p-7 sm:p-10 max-w-md w-full flex flex-col items-center gap-6">
-        {!landscape ? (
-          <>
-            {/* Animated rotating phone graphic */}
-            <div className={`relative flex items-center justify-center w-28 h-28 rounded-3xl border-2 ${accentBox}`}>
-              <Smartphone className={`w-14 h-14 ${accentText} animate-[spin_2.4s_ease-in-out_infinite]`} />
-              <RotateCw className="w-6 h-6 text-amber-300 absolute -bottom-2 -right-2 bg-slate-950 rounded-full p-1 border border-amber-300/60" />
-            </div>
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-gradient-to-b from-[#1aa7ec]/95 via-[#0f7cc4]/95 to-[#0a528a]/95 backdrop-blur-sm text-center">
+      <div className="max-w-md w-full space-y-4">
+        {/* Carved Wood Header */}
+        <div className="adv-wood-panel rounded-2xl px-5 py-3 flex items-center justify-center gap-2">
+          {isRiver ? (
+            <Waves className="w-5 h-5 text-[#7ed6ff]" />
+          ) : (
+            <Mountain className="w-5 h-5 text-[#ffe36e]" />
+          )}
+          <span className="adv-title-emboss-sm text-xl uppercase text-[#fff8e6]">
+            {activityTitle}
+          </span>
+        </div>
 
-            <div className="space-y-2">
-              <div className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em] ${accentText}`}>
-                {isRiver ? <Waves className="w-4 h-4" /> : <Mountain className="w-4 h-4" />}
-                <span>{activityTitle}</span>
+        {/* Parchment Gate Card */}
+        <div className="adv-parchment-card rounded-3xl p-6 sm:p-8 flex flex-col items-center gap-5">
+          {!landscape ? (
+            <>
+              <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl bg-[#ffe36e]/35 border-[3px] border-[#9c642e]">
+                <Smartphone className="w-12 h-12 text-[#7a441f] animate-[spin_2.4s_ease-in-out_infinite]" />
+                <RotateCw className="w-6 h-6 text-[#fff8e6] absolute -bottom-2 -right-2 bg-[#f05a28] rounded-full p-1 border-2 border-[#522b11]" />
               </div>
-              <h2 className="font-display text-3xl font-bold text-white leading-tight">
-                Bitte ins Querformat drehen!
-              </h2>
-              <p className="text-slate-300 text-sm leading-relaxed">
-                Lege dein Smartphone oder iPad quer (16:9). Sobald es im
-                Querformat ist, startet <strong className="text-white">{activityTitle}</strong> automatisch im{' '}
-                <strong className="text-white">Vollbildmodus</strong> ohne
-                Browser-Leiste.
-              </p>
-            </div>
 
-            <div className="w-full px-4 py-3 rounded-2xl bg-slate-950/60 border border-white/10 text-xs text-slate-300 space-y-1.5">
-              <div>{DISCIPLINE_HINTS[discipline]}</div>
-              <div className="text-slate-400">
-                Achte darauf, dass die Ausrichtungssperre (Rotation Lock) deaktiviert ist.
+              <div className="space-y-2">
+                <h2 className="font-display text-3xl text-[#3b200c] leading-tight">
+                  Bitte ins Querformat drehen!
+                </h2>
+                <p className="text-[#5c3618] font-bold text-sm leading-relaxed">
+                  Lege dein Smartphone oder iPad quer (16:9). Danach startet{' '}
+                  <strong className="text-[#3b200c]">{activityTitle}</strong>{' '}
+                  automatisch im Vollbildmodus.
+                </p>
+              </div>
+
+              <div className="w-full px-4 py-3 rounded-2xl bg-[#f5e6c4] border-2 border-[#c99d62] text-xs font-bold text-[#5c3618] space-y-1">
+                <div>{DISCIPLINE_HINTS[discipline]}</div>
+                <div className="text-[#7a441f] font-semibold">
+                  Achte darauf, dass die Ausrichtungssperre deaktiviert ist.
+                </div>
+              </div>
+            </>
+          ) : needsTapForFullscreen ? (
+            <>
+              <div className="w-20 h-20 rounded-3xl bg-[#ffc82c]/35 border-[3px] border-[#8f4904] flex items-center justify-center shadow-md">
+                <Maximize2 className="w-10 h-10 text-[#7a441f]" />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-extrabold uppercase tracking-widest text-[#15803d]">
+                  Querformat erkannt!
+                </div>
+                <h2 className="font-display text-3xl text-[#3b200c]">
+                  Bereit fürs Vollbild
+                </h2>
+                <p className="text-[#5c3618] font-bold text-sm">
+                  Tippe einmal, um <strong>{activityTitle}</strong> im
+                  Vollbildmodus zu starten.
+                </p>
+              </div>
+
+              <div className="w-full px-4 py-2.5 rounded-2xl bg-[#f5e6c4] border-2 border-[#c99d62] text-xs font-bold text-[#5c3618]">
+                {DISCIPLINE_HINTS[discipline]}
+              </div>
+
+              <button
+                onClick={() => void handleTapFullscreenStart()}
+                className={`w-full py-4 text-2xl adv-btn ${
+                  isRiver ? 'adv-btn-emerald' : 'adv-btn-gold'
+                }`}
+              >
+                <Maximize2 className="w-6 h-6" />
+                <span>VOLLBILD &amp; STARTEN</span>
+              </button>
+            </>
+          ) : (
+            <div className="space-y-3 py-4">
+              <Maximize2 className="w-10 h-10 text-[#0b6fb8] mx-auto animate-pulse" />
+              <div className="font-display text-2xl text-[#3b200c]">
+                Starte {activityTitle}...
               </div>
             </div>
-          </>
-        ) : needsTapForFullscreen ? (
-          <>
-            <div className={`w-20 h-20 rounded-3xl border-2 flex items-center justify-center shadow-xl ${accentBox}`}>
-              <Maximize2 className={`w-10 h-10 ${accentText}`} />
-            </div>
+          )}
 
-            <div className="space-y-2">
-              <div className={`text-xs font-extrabold uppercase tracking-[0.2em] ${accentText}`}>
-                Querformat erkannt!
-              </div>
-              <h2 className="font-display text-3xl font-bold text-white">
-                Bereit fürs Vollbild
-              </h2>
-              <p className="text-slate-300 text-sm">
-                Tippe einmal, um die Browser-Leiste komplett auszublenden und{' '}
-                <strong className="text-white">{activityTitle}</strong> zu
-                starten.
-              </p>
-            </div>
-
-            <div className="w-full px-4 py-2.5 rounded-2xl bg-slate-950/50 border border-white/10 text-xs text-slate-300">
-              {DISCIPLINE_HINTS[discipline]}
-            </div>
-
+          {onCancel && (
             <button
-              onClick={() => void handleTapFullscreenStart()}
-              className={`w-full py-4 rounded-2xl bg-gradient-to-r ${accentButton} hover:brightness-110 text-slate-950 font-display font-bold text-2xl flex items-center justify-center gap-3 shadow-xl cursor-pointer`}
+              onClick={onCancel}
+              className="adv-btn adv-btn-wood px-5 py-2 text-sm"
             >
-              <Maximize2 className="w-6 h-6" />
-              <span>VOLLBILD & STARTEN</span>
+              <ArrowLeft className="w-4 h-4" />
+              <span>Zurück zur Auswahl</span>
             </button>
-          </>
-        ) : (
-          <div className="space-y-3 py-4">
-            <Maximize2 className={`w-10 h-10 ${accentText} mx-auto animate-pulse`} />
-            <div className="font-display text-2xl font-bold text-white">
-              Starte {activityTitle}...
-            </div>
-          </div>
-        )}
-
-        {onCancel && (
-          <button
-            onClick={onCancel}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 text-sm font-semibold cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Zurück zur Auswahl</span>
-          </button>
-        )}
+          )}
+        </div>
       </div>
 
       {!isFullscreenActive() && landscape && needsTapForFullscreen && (
         <button
           onClick={onReady}
-          className="mt-4 text-xs text-slate-400 underline hover:text-slate-200 cursor-pointer"
+          className="mt-4 text-xs font-bold text-[#fff8e6] underline hover:text-[#ffe36e] cursor-pointer"
         >
           Ohne Vollbild fortfahren
         </button>

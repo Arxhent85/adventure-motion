@@ -36,7 +36,7 @@ interface ObstacleItem {
 }
 
 interface CoinItem {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   x: number;
   baseY: number;
   y: number;
@@ -113,8 +113,14 @@ export class ReflexRidgeScene implements MiniGameScene {
   private sparkMaterials = new Map<string, THREE.MeshBasicMaterial>();
 
   // Shared gameplay geometries & bloom-friendly emissive materials
-  private coinGeo!: THREE.CylinderGeometry;
+  private coinGeo!: THREE.OctahedronGeometry;
+  private coinRingGeo!: THREE.TorusGeometry;
   private coinMat!: THREE.MeshStandardMaterial;
+  private coinRingMat!: THREE.MeshStandardMaterial;
+  private pennantGeo!: THREE.ConeGeometry;
+  private pennantMats: THREE.MeshStandardMaterial[] = [];
+  private startGateGroup: THREE.Group | null = null;
+  private startGateZ = -12;
   private sparkGeo!: THREE.OctahedronGeometry;
   private ringGeo!: THREE.RingGeometry;
 
@@ -222,8 +228,8 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.scene = new THREE.Scene();
 
     this.camera = new THREE.PerspectiveCamera(62, initW / initH, 0.15, 250);
-    this.camera.position.set(0, 2.75, 4.6);
-    this.camera.lookAt(0, 1.35, -14);
+    this.camera.position.set(0, 2.88, 5.15);
+    this.camera.lookAt(0, 1.48, -16);
 
     // Golden-Hour Canyon Sky with difficulty mood, Sun Shadows, Sun-Shafts & PMREM Reflections
     this.sky = new SkyEnvironment(this.renderer, this.scene, {
@@ -311,17 +317,44 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.woodTextures = createPbrTextureSet('wood-plank', 2, 1);
     this.railTextures = createPbrTextureSet('rail-metal', 1, 24);
 
-    // Glowing golden Adventure Pin (bloom-friendly HDR emissive)
-    this.coinGeo = this.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.11, 18));
+    // Iconic Kinect Adventures Golden Adventure Pin (faceted star-diamond core + gleaming outer halo ring)
+    this.coinGeo = this.trackGeo(new THREE.OctahedronGeometry(0.28, 0));
+    this.coinGeo.scale(1.0, 1.15, 0.48);
+    this.coinRingGeo = this.trackGeo(new THREE.TorusGeometry(0.39, 0.055, 8, 20));
     this.coinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#fde047',
+        color: '#fef08a',
         emissive: '#f59e0b',
-        emissiveIntensity: 1.45,
-        metalness: 0.75,
-        roughness: 0.18,
+        emissiveIntensity: 1.5,
+        metalness: 0.72,
+        roughness: 0.16,
       })
     );
+    this.coinRingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffc82c',
+        emissive: '#d97706',
+        emissiveIntensity: 0.95,
+        metalness: 0.85,
+        roughness: 0.2,
+      })
+    );
+
+    // Colorful Kinect Adventures expedition pennants (gold, emerald, sky, coral)
+    this.pennantGeo = this.trackGeo(new THREE.ConeGeometry(0.26, 0.72, 3));
+    const pennantColors = ['#ffc82c', '#22b155', '#1aa7ec', '#f05a28'];
+    for (const hex of pennantColors) {
+      this.pennantMats.push(
+        this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 0.22,
+            roughness: 0.5,
+          })
+        )
+      );
+    }
 
     this.sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.12, 0));
     this.ringGeo = this.trackGeo(new THREE.RingGeometry(0.28, 0.42, 22));
@@ -518,6 +551,39 @@ export class ReflexRidgeScene implements MiniGameScene {
     }
     this.pillarInstances.instanceMatrix.needsUpdate = true;
     this.scene.add(this.pillarInstances);
+
+    // Colorful Expedition Start Gate (scrolls past on launch, connecting visually with Basecamp!)
+    this.startGateGroup = new THREE.Group();
+    const gatePostGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 4.6, 8));
+    const gatePostMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#7a441f',
+        map: this.woodTextures.map,
+        roughness: 0.85,
+      })
+    );
+    const gateLeft = new THREE.Mesh(gatePostGeo, gatePostMat);
+    gateLeft.position.set(-2.9, 2.2, 0);
+    const gateRight = new THREE.Mesh(gatePostGeo, gatePostMat);
+    gateRight.position.set(2.9, 2.2, 0);
+    const gateBeam = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(6.3, 0.34, 0.32)),
+      gatePostMat
+    );
+    gateBeam.position.set(0, 4.35, 0);
+    this.startGateGroup.add(gateLeft, gateRight, gateBeam);
+
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Mesh(
+        this.pennantGeo,
+        this.pennantMats[i % this.pennantMats.length]
+      );
+      p.rotation.x = Math.PI;
+      p.position.set(-2.25 + i * 0.64, 3.82, 0);
+      this.startGateGroup.add(p);
+    }
+    this.startGateGroup.position.set(0, 0, this.startGateZ);
+    this.scene.add(this.startGateGroup);
   }
 
   private buildSpeedlines(): void {
@@ -638,7 +704,16 @@ export class ReflexRidgeScene implements MiniGameScene {
       const rp = new THREE.Mesh(this.postGeo, this.postMat);
       rp.position.set(2.1, 1.1, 0);
       rp.castShadow = true;
-      group.add(lp, rp);
+
+      // Expedition warning pennants atop duck-barrier posts
+      const lf = new THREE.Mesh(this.pennantGeo, this.pennantMats[3]);
+      lf.rotation.z = -Math.PI / 2;
+      lf.position.set(-2.45, 2.1, 0);
+      const rf = new THREE.Mesh(this.pennantGeo, this.pennantMats[0]);
+      rf.rotation.z = Math.PI / 2;
+      rf.position.set(2.45, 2.1, 0);
+
+      group.add(lp, rp, lf, rf);
 
       this.spawnCoinLine(0, 0.78, zPos + 3.5, zPos - 3.5, 3);
     } else if (kind === 'jump') {
@@ -694,13 +769,14 @@ export class ReflexRidgeScene implements MiniGameScene {
   }
 
   private spawnCoin(x: number, y: number, z: number): void {
-    const mesh = new THREE.Mesh(this.coinGeo, this.coinMat);
-    mesh.rotation.x = Math.PI / 2;
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    this.scene.add(mesh);
+    const pinGroup = new THREE.Group();
+    const core = new THREE.Mesh(this.coinGeo, this.coinMat);
+    const halo = new THREE.Mesh(this.coinRingGeo, this.coinRingMat);
+    pinGroup.add(core, halo);
+    pinGroup.position.set(x, y, z);
+    this.scene.add(pinGroup);
     this.coins.push({
-      mesh,
+      mesh: pinGroup,
       x,
       baseY: y,
       y,
@@ -859,10 +935,11 @@ export class ReflexRidgeScene implements MiniGameScene {
       shakeX = (Math.random() - 0.5) * 0.28;
       shakeY = (Math.random() - 0.5) * 0.22;
     }
-    this.camera.position.x += (cartX * 0.35 + shakeX - this.camera.position.x) * 0.12;
+    this.camera.position.x += (cartX * 0.36 + shakeX - this.camera.position.x) * 0.12;
     this.camera.position.y +=
-      (2.75 + this.jumpVisualY * 0.3 + shakeY - this.camera.position.y) * 0.12;
-    this.camera.lookAt(cartX * 0.2, 1.3, -15);
+      (2.88 + this.jumpVisualY * 0.32 + shakeY - this.camera.position.y) * 0.12;
+    this.camera.position.z += (5.15 + this.boostVisual * 0.35 - this.camera.position.z) * 0.1;
+    this.camera.lookAt(cartX * 0.22, 1.48, -16);
 
     this.pipeline.render(dt);
 
@@ -923,9 +1000,17 @@ export class ReflexRidgeScene implements MiniGameScene {
     const dz = this.speed * dt;
     this.distance += dz;
 
-    // Scroll sculpted canyon terrain & foliage/wildlife
+    // Scroll sculpted canyon terrain, foliage/wildlife & start gate
     this.terrain.updateScroll(dz);
     this.foliage.update(dt, dz);
+    if (this.startGateGroup) {
+      this.startGateZ += dz;
+      this.startGateGroup.position.z = this.startGateZ;
+      if (this.startGateZ > 12) {
+        this.scene.remove(this.startGateGroup);
+        this.startGateGroup = null;
+      }
+    }
 
     // Scroll instanced ties & pillars (zero allocations)
     for (let i = 0; i < this.tiePositions.length; i++) {
@@ -1069,9 +1154,9 @@ export class ReflexRidgeScene implements MiniGameScene {
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const c = this.coins[i];
       c.z += dz;
-      c.y = c.baseY + Math.sin(this.elapsedPlay * 4.2 + c.phase) * 0.1;
+      c.y = c.baseY + Math.sin(this.elapsedPlay * 4.2 + c.phase) * 0.12;
       c.mesh.position.set(c.x, c.y, c.z);
-      c.mesh.rotation.z += dt * 3.8;
+      c.mesh.rotation.y += dt * 3.4;
 
       if (!c.collected && c.z >= -0.95 && c.z <= 0.95) {
         const playerCenterY =
