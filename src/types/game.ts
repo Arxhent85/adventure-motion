@@ -7,6 +7,26 @@ export type GameScreen =
 
 export type TrackDifficulty = 'basic' | 'intermediate' | 'advanced' | 'endless';
 
+export type DisciplineId =
+  | 'reflex-ridge'
+  | 'river-rush'
+  | 'rallyball'
+  | '20000-leaks'
+  | 'space-pop';
+
+export type PlayableDisciplineId = 'reflex-ridge' | 'river-rush';
+
+export type DifficultyHighscores = Record<TrackDifficulty, number>;
+
+export type HighscoreMap = Record<PlayableDisciplineId, DifficultyHighscores>;
+
+export const DIFFICULTY_LABELS: Record<TrackDifficulty, string> = {
+  basic: 'Basic',
+  intermediate: 'Profi',
+  advanced: 'Extrem',
+  endless: 'Endlos',
+};
+
 export type Stance = 'standing' | 'ducking' | 'jumping';
 
 export type CameraFacing = 'user' | 'environment';
@@ -114,9 +134,11 @@ export interface HighlightPhoto {
   badgeText: string;
   timestamp: number;
   scoreAtMoment: number;
+  discipline?: PlayableDisciplineId;
 }
 
 export interface HudSnapshot {
+  discipline?: PlayableDisciplineId;
   score: number;
   coins: number;
   combo: number;
@@ -124,10 +146,11 @@ export interface HudSnapshot {
   speedKmh: number;
   progress: number; // 0..1 (for endless, cycles/shows distance)
   distanceMeters: number;
-  timeRemaining: number; // seconds
+  timeRemaining: number; // seconds (or remaining lives in endless mode)
   hits: number;
   dodged: number;
   boostActive: boolean;
+  statusLabel?: string; // optional discipline-specific status pill (e.g. 'AIR TIME', 'STROM-BOOST')
   countdown: number; // 3, 2, 1, 0
   callouts: { id: number; text: string; color: string }[];
   renderFps: number;
@@ -135,6 +158,7 @@ export interface HudSnapshot {
 }
 
 export interface RunResult {
+  discipline?: PlayableDisciplineId;
   difficulty: TrackDifficulty;
   score: number;
   coins: number;
@@ -149,7 +173,7 @@ export interface RunResult {
 }
 
 export interface DisciplineInfo {
-  id: string;
+  id: DisciplineId;
   title: string;
   subtitle: string;
   description: string;
@@ -171,30 +195,30 @@ export const DISCIPLINES: DisciplineInfo[] = [
     icon: 'ridge',
   },
   {
+    id: 'river-rush',
+    title: 'River Rush',
+    subtitle: 'Wildwasser-Rafting',
+    description: 'Steuere dein Floß durch wilde Stromschnellen, weiche Felsen aus, springe über Wasserfälle und sammle Adventure-Pins!',
+    playable: true,
+    gradient: 'from-cyan-500/30 via-blue-500/20 to-teal-500/25',
+    badgeColor: '#06b6d4',
+    icon: 'river',
+  },
+  {
     id: 'rallyball',
     title: 'Rallyball',
     subtitle: '3D-Treffer-Arena',
-    description: 'Schlage Bälle mit Händen, Füßen & Kopf gegen Zielblöcke. (Phase 2)',
+    description: 'Schlage Bälle mit Händen, Füßen & Kopf gegen Zielblöcke. (Bald verfügbar)',
     playable: false,
     gradient: 'from-rose-500/20 via-orange-500/15 to-amber-500/15',
     badgeColor: '#f43f5e',
     icon: 'rally',
   },
   {
-    id: 'river-rush',
-    title: 'River Rush',
-    subtitle: 'Wildwasser-Rafting',
-    description: 'Steuere dein Floß durch Stromschnellen und springe über Wasserfälle. (Phase 2)',
-    playable: false,
-    gradient: 'from-cyan-500/20 via-blue-500/15 to-teal-500/15',
-    badgeColor: '#06b6d4',
-    icon: 'river',
-  },
-  {
     id: '20000-leaks',
     title: '20,000 Leaks',
     subtitle: 'Tiefsee-Glaskammer',
-    description: 'Halte Lecks in der Unterwasser-Kuppel mit Händen und Füßen dicht. (Phase 2)',
+    description: 'Halte Lecks in der Unterwasser-Kuppel mit Händen und Füßen dicht. (Bald verfügbar)',
     playable: false,
     gradient: 'from-blue-600/20 via-indigo-500/15 to-cyan-500/15',
     badgeColor: '#3b82f6',
@@ -204,10 +228,87 @@ export const DISCIPLINES: DisciplineInfo[] = [
     id: 'space-pop',
     title: 'Space Pop',
     subtitle: 'Zero-G Blasenjagd',
-    description: 'Schwebe durch die Raumstation und lasse Schwerelosigkeits-Blasen platzen. (Phase 2)',
+    description: 'Schwebe durch die Raumstation und lasse Schwerelosigkeits-Blasen platzen. (Bald verfügbar)',
     playable: false,
     gradient: 'from-purple-500/20 via-fuchsia-500/15 to-indigo-500/15',
     badgeColor: '#a855f7',
     icon: 'space',
   },
 ];
+
+const DIFFICULTY_LIST: readonly TrackDifficulty[] = [
+  'basic',
+  'intermediate',
+  'advanced',
+  'endless',
+];
+
+export function getDisciplineInfo(id: DisciplineId): DisciplineInfo {
+  return DISCIPLINES.find((d) => d.id === id) ?? DISCIPLINES[0];
+}
+
+export function getHighscoreStorageKey(
+  discipline: PlayableDisciplineId,
+  difficulty: TrackDifficulty
+): string {
+  return `adventure-motion-hs-${discipline}-${difficulty}`;
+}
+
+function readStoredNumber(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = Number(raw || '0');
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function loadHighscore(
+  discipline: PlayableDisciplineId,
+  difficulty: TrackDifficulty
+): number {
+  const canonical = readStoredNumber(getHighscoreStorageKey(discipline, difficulty));
+  if (discipline === 'reflex-ridge') {
+    const legacy = readStoredNumber(`adventure-motion-hs-${difficulty}`);
+    return Math.max(canonical, legacy);
+  }
+  return canonical;
+}
+
+export function loadDisciplineHighscores(
+  discipline: PlayableDisciplineId
+): DifficultyHighscores {
+  const result = {} as DifficultyHighscores;
+  for (const diff of DIFFICULTY_LIST) {
+    result[diff] = loadHighscore(discipline, diff);
+  }
+  return result;
+}
+
+export function loadAllHighscores(): HighscoreMap {
+  return {
+    'reflex-ridge': loadDisciplineHighscores('reflex-ridge'),
+    'river-rush': loadDisciplineHighscores('river-rush'),
+  };
+}
+
+export function saveHighscore(
+  discipline: PlayableDisciplineId,
+  difficulty: TrackDifficulty,
+  score: number
+): { isNewHighscore: boolean; previousHighscore: number } {
+  const previousHighscore = loadHighscore(discipline, difficulty);
+  const isNewHighscore = score > previousHighscore;
+  if (isNewHighscore) {
+    try {
+      localStorage.setItem(getHighscoreStorageKey(discipline, difficulty), String(score));
+      if (discipline === 'reflex-ridge') {
+        localStorage.setItem(`adventure-motion-hs-${difficulty}`, String(score));
+      }
+    } catch {
+      // Ignore storage quota/privacy errors
+    }
+  }
+  return { isNewHighscore, previousHighscore };
+}

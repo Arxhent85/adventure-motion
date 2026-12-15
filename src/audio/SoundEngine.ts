@@ -8,28 +8,74 @@ class SoundEngine {
   private musicTimer: number | null = null;
   private musicStep = 0;
 
+  // Cached white-noise buffer for splashes, waterfalls, and whitewater ambience
+  private noiseBuffer: AudioBuffer | null = null;
+
+  // Continuous whitewater ambience nodes
+  private waterSource: AudioBufferSourceNode | null = null;
+  private waterBandpass: BiquadFilterNode | null = null;
+  private waterLowpass: BiquadFilterNode | null = null;
+  private waterGain: GainNode | null = null;
+  private waterIntensity = 0.4;
+
   public unlock(): void {
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+        }
       }
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore AudioContext initialization errors in restricted environments
     }
   }
 
   public setMuted(m: boolean): void {
     this.muted = m;
-    if (m) this.stopMusic();
+    if (m) {
+      this.stopMusic();
+    }
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  private getReadyContext(): AudioContext | null {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') {
+      return null;
+    }
+    return this.ctx;
+  }
+
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const durationSec = 2.5;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Slightly smoothed pink-ish / white noise for richer water character
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.099;
+      b1 = 0.985 * b1 + white * 0.296;
+      b2 = 0.95 * b2 + white * 0.57;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.45) * 0.42));
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
   }
 
   private playTone(
@@ -40,24 +86,81 @@ class SoundEngine {
     slideTo?: number,
     delay = 0
   ): void {
-    if (this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime + delay;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (slideTo) {
-      osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, freq), now);
+      if (slideTo && slideTo > 0) {
+        osc.frequency.exponentialRampToValueAtTime(
+          Math.max(20, slideTo),
+          now + duration
+        );
+      }
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch {
+      // Ignore transient scheduling errors
     }
+  }
 
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(volume, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  private playNoiseBurst(
+    duration: number,
+    filterType: BiquadFilterType,
+    startFreq: number,
+    endFreq: number,
+    q: number,
+    volume: number,
+    attack = 0.015,
+    delay = 0
+  ): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime + delay;
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureNoiseBuffer(ctx);
+      src.loop = true;
 
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
+      const filter = ctx.createBiquadFilter();
+      filter.type = filterType;
+      filter.Q.setValueAtTime(q, now);
+      filter.frequency.setValueAtTime(Math.max(40, startFreq), now);
+      if (endFreq !== startFreq) {
+        filter.frequency.exponentialRampToValueAtTime(
+          Math.max(40, endFreq),
+          now + duration
+        );
+      }
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(
+        Math.max(0.0002, volume),
+        now + Math.min(attack, duration * 0.4)
+      );
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      const offset = Math.random() * 1.2;
+      src.start(now, offset, duration + 0.04);
+      src.stop(now + duration + 0.04);
+    } catch {
+      // Ignore transient scheduling errors
+    }
   }
 
   public playHoverTick(): void {
@@ -118,8 +221,204 @@ class SoundEngine {
     });
   }
 
+  // --- River Rush & Water SFX ---
+
+  /**
+   * Punchy multi-layer splash sound (plunge thump + filtered water spray + bright droplets).
+   */
+  public playSplash(intensity = 0.8): void {
+    const level = Math.max(0.2, Math.min(1.5, intensity));
+    // Layer 1: Low water plunge impact
+    this.playTone(165, 0.16 * level, 'sine', 0.14 * Math.min(1.2, level), 62);
+    // Layer 2: Mid-band whitewater splash body
+    this.playNoiseBurst(
+      0.34 + level * 0.16,
+      'bandpass',
+      1500,
+      460,
+      0.85,
+      0.22 * Math.min(1.25, level),
+      0.012
+    );
+    // Layer 3: High sparkling spray hiss
+    this.playNoiseBurst(
+      0.24 + level * 0.14,
+      'highpass',
+      2800,
+      1400,
+      0.7,
+      0.11 * Math.min(1.25, level),
+      0.018,
+      0.025
+    );
+  }
+
+  /**
+   * Dramatic waterfall plunge whoosh + roaring mist cascade.
+   */
+  public playWaterfallDrop(): void {
+    // Deep rushing air/water sweep
+    this.playNoiseBurst(0.95, 'bandpass', 1800, 320, 0.65, 0.24, 0.08);
+    // Sub rumble underneath
+    this.playNoiseBurst(1.05, 'lowpass', 380, 140, 0.9, 0.2, 0.1);
+    // Dramatic descending air-drop whistle
+    this.playTone(520, 0.45, 'sine', 0.08, 150, 0.02);
+    // Big impact splash at bottom of drop
+    this.playNoiseBurst(0.45, 'highpass', 2200, 900, 0.7, 0.14, 0.03, 0.35);
+  }
+
+  /**
+   * Hollow inflatable-raft vs canyon rock thud + brief water jolt.
+   */
+  public playRockBump(): void {
+    // Hollow rubbery thump
+    this.playTone(135, 0.22, 'triangle', 0.22, 48);
+    this.playTone(88, 0.18, 'sine', 0.18, 38, 0.02);
+    // Grit/rock crunch
+    this.playNoiseBurst(0.14, 'bandpass', 620, 220, 1.4, 0.16, 0.008);
+  }
+
+  /**
+   * Sparkling turquoise rapid-boost shimmer + rushing water surge.
+   */
+  public playRapidBoost(): void {
+    this.playTone(523.25, 0.12, 'triangle', 0.11, 783.99, 0);
+    this.playTone(659.25, 0.14, 'sine', 0.11, 1046.5, 0.05);
+    this.playTone(783.99, 0.2, 'triangle', 0.12, 1567.98, 0.11);
+    this.playNoiseBurst(0.42, 'bandpass', 1200, 3200, 1.1, 0.12, 0.04);
+  }
+
+  /**
+   * Continuous whitewater rushing ambience using bandpass-filtered noise.
+   * Safe to call even if AudioContext is suspended (silently no-ops).
+   */
+  public startWaterAmbience(intensity = 0.45): void {
+    this.waterIntensity = Math.max(0, Math.min(1.5, intensity));
+    if (this.muted || this.waterSource) return;
+
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureNoiseBuffer(ctx);
+      src.loop = true;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.Q.value = 0.75;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.Q.value = 0.6;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+      src.connect(bandpass);
+      bandpass.connect(lowpass);
+      lowpass.connect(gain);
+      gain.connect(ctx.destination);
+
+      src.start();
+
+      this.waterSource = src;
+      this.waterBandpass = bandpass;
+      this.waterLowpass = lowpass;
+      this.waterGain = gain;
+
+      this.updateWaterAmbience(this.waterIntensity);
+    } catch {
+      this.stopWaterAmbience();
+    }
+  }
+
+  /**
+   * Smoothly modulates whitewater filter cutoff and gain based on raft speed / rapids intensity (0..1.5).
+   */
+  public updateWaterAmbience(intensity: number): void {
+    const clamped = Math.max(0, Math.min(1.5, intensity));
+    this.waterIntensity = clamped;
+
+    if (this.muted) {
+      this.stopWaterAmbience();
+      return;
+    }
+
+    // Lazily start ambience once AudioContext becomes running after unlock
+    if (!this.waterSource) {
+      if (this.ctx && this.ctx.state === 'running' && clamped > 0.02) {
+        this.startWaterAmbience(clamped);
+      }
+      return;
+    }
+
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.waterBandpass || !this.waterLowpass || !this.waterGain) {
+      return;
+    }
+
+    try {
+      const now = ctx.currentTime;
+      const targetCenterFreq = 440 + clamped * 920; // 440 Hz calm -> 1820 Hz raging rapids
+      const targetLowpassFreq = 1400 + clamped * 2200;
+      const targetGain = 0.022 + clamped * 0.052; // Crisp presence without overpowering SFX
+
+      this.waterBandpass.frequency.setTargetAtTime(targetCenterFreq, now, 0.12);
+      this.waterLowpass.frequency.setTargetAtTime(targetLowpassFreq, now, 0.12);
+      this.waterGain.gain.setTargetAtTime(targetGain, now, 0.12);
+    } catch {
+      // Ignore transient param errors
+    }
+  }
+
+  public stopWaterAmbience(): void {
+    const src = this.waterSource;
+    const gain = this.waterGain;
+    const bp = this.waterBandpass;
+    const lp = this.waterLowpass;
+
+    this.waterSource = null;
+    this.waterGain = null;
+    this.waterBandpass = null;
+    this.waterLowpass = null;
+
+    if (!src) return;
+
+    try {
+      if (this.ctx && gain && this.ctx.state === 'running') {
+        const now = this.ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+        src.stop(now + 0.14);
+      } else {
+        src.stop();
+      }
+    } catch {
+      // Ignore already-stopped errors
+    }
+
+    window.setTimeout(() => {
+      try {
+        src.disconnect();
+        bp?.disconnect();
+        lp?.disconnect();
+        gain?.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }, 180);
+  }
+
+  // --- Music Loops ---
+
   public startAdventureMusic(): void {
-    if (this.muted || this.musicTimer !== null) return;
+    if (this.muted) return;
+    if (this.musicTimer !== null) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
     this.musicStep = 0;
     const bass = [130.81, 130.81, 164.81, 196.0, 146.83, 146.83, 196.0, 174.61];
     const lead = [523.25, 0, 659.25, 783.99, 659.25, 0, 587.33, 523.25];
@@ -134,11 +433,58 @@ class SoundEngine {
     }, 240);
   }
 
+  /**
+   * Upbeat tropical-adventure arcade groove for River Rush.
+   */
+  public startRiverMusic(): void {
+    if (this.muted) return;
+    if (this.musicTimer !== null) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicStep = 0;
+
+    // Bright C-major / G-mixolydian marimba-style bass + sunny lead
+    const bass = [
+      130.81, 196.0, 146.83, 196.0,
+      164.81, 196.0, 174.61, 196.0,
+    ];
+    const marimba = [
+      523.25, 659.25, 783.99, 659.25,
+      880.0, 783.99, 659.25, 587.33,
+      523.25, 0, 783.99, 1046.5,
+      880.0, 783.99, 659.25, 0,
+    ];
+
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const bassIdx = this.musicStep % bass.length;
+      const leadIdx = this.musicStep % marimba.length;
+
+      // Bouncy syncopated bass
+      this.playTone(bass[bassIdx], 0.14, 'triangle', 0.052);
+
+      // Sunny marimba pluck
+      const note = marimba[leadIdx];
+      if (note > 0) {
+        this.playTone(note, 0.11, 'sine', 0.042);
+      }
+
+      // Soft off-beat shaker tick
+      if (this.musicStep % 2 === 1) {
+        this.playNoiseBurst(0.035, 'highpass', 5500, 6500, 0.8, 0.018, 0.004);
+      }
+
+      this.musicStep++;
+    }, 205);
+  }
+
   public stopMusic(): void {
     if (this.musicTimer !== null) {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+    this.stopWaterAmbience();
   }
 }
 

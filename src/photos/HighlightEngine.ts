@@ -1,4 +1,8 @@
-import type { HighlightPhoto } from '../types/game';
+import {
+  getDisciplineInfo,
+  type HighlightPhoto,
+  type PlayableDisciplineId,
+} from '../types/game';
 import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
 
@@ -10,27 +14,63 @@ class HighlightEngine {
   private photos: HighlightPhoto[] = [];
   private canvas: HTMLCanvasElement | null = null;
   private lastCaptureAt = 0;
+  private activeDiscipline: PlayableDisciplineId = 'reflex-ridge';
 
-  public reset(): void {
+  public setDiscipline(discipline: PlayableDisciplineId): void {
+    this.activeDiscipline = discipline;
+  }
+
+  public reset(discipline?: PlayableDisciplineId): void {
     this.photos = [];
     this.lastCaptureAt = 0;
+    if (discipline) {
+      this.activeDiscipline = discipline;
+    }
   }
 
   public getPhotos(): HighlightPhoto[] {
     return [...this.photos];
   }
 
+  private inferDisciplineFromText(
+    caption: string,
+    badgeText: string
+  ): PlayableDisciplineId | null {
+    const combined = `${caption} ${badgeText}`.toLowerCase();
+    if (
+      combined.includes('river rush') ||
+      combined.includes('wasserfall') ||
+      combined.includes('raft') ||
+      combined.includes('floß') ||
+      combined.includes('strom')
+    ) {
+      return 'river-rush';
+    }
+    if (combined.includes('reflex ridge') || combined.includes('lore')) {
+      return 'reflex-ridge';
+    }
+    return null;
+  }
+
   public captureMoment(
     caption: string,
     badgeText: string,
     scoreAtMoment: number,
-    minCooldownMs = 6000
+    minCooldownMs = 6000,
+    discipline?: PlayableDisciplineId
   ): HighlightPhoto | null {
     const now = Date.now();
     if (this.photos.length >= 4 || now - this.lastCaptureAt < minCooldownMs) {
       return null;
     }
     this.lastCaptureAt = now;
+
+    const resolvedDiscipline: PlayableDisciplineId =
+      discipline ??
+      this.inferDisciplineFromText(caption, badgeText) ??
+      this.activeDiscipline;
+    const disciplineInfo = getDisciplineInfo(resolvedDiscipline);
+    const isRiver = resolvedDiscipline === 'river-rush';
 
     if (!this.canvas) {
       this.canvas = document.createElement('canvas');
@@ -71,9 +111,15 @@ class HighlightEngine {
     } else {
       // Stylized Adventure Poster fallback for Demo Mode
       const grad = ctx.createLinearGradient(padX, padTop, padX + photoW, padTop + photoH);
-      grad.addColorStop(0, '#0f293a');
-      grad.addColorStop(0.5, '#134e4a');
-      grad.addColorStop(1, '#365314');
+      if (isRiver) {
+        grad.addColorStop(0, '#082f49');
+        grad.addColorStop(0.5, '#0e7490');
+        grad.addColorStop(1, '#0f766e');
+      } else {
+        grad.addColorStop(0, '#0f293a');
+        grad.addColorStop(0.5, '#134e4a');
+        grad.addColorStop(1, '#365314');
+      }
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(padX, padTop, photoW, photoH, 12);
@@ -81,24 +127,26 @@ class HighlightEngine {
       ctx.fill();
 
       // Sunburst & silhouette
-      ctx.fillStyle = 'rgba(190, 242, 100, 0.2)';
+      ctx.fillStyle = isRiver
+        ? 'rgba(34, 211, 238, 0.22)'
+        : 'rgba(190, 242, 100, 0.2)';
       ctx.beginPath();
       ctx.arc(w / 2, padTop + photoH * 0.45, 95, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#ecfccb';
+      ctx.fillStyle = isRiver ? '#cffafe' : '#ecfccb';
       ctx.font = 'bold 34px Outfit, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('ACTION SNAPSHOT!', w / 2, padTop + photoH * 0.44);
       ctx.font = '600 20px Outfit, sans-serif';
-      ctx.fillStyle = '#bef264';
+      ctx.fillStyle = isRiver ? '#67e8f9' : '#bef264';
       ctx.fillText('Demo-Modus (Mit Kamera erscheint hier dein Live-Foto)', w / 2, padTop + photoH * 0.56);
       ctx.restore();
     }
 
     // Adventure badge ribbon top-left
     ctx.save();
-    ctx.fillStyle = '#84cc16';
+    ctx.fillStyle = disciplineInfo.badgeColor;
     ctx.beginPath();
     ctx.roundRect(padX + 14, padTop + 14, 195, 38, 19);
     ctx.fill();
@@ -128,7 +176,11 @@ class HighlightEngine {
 
     ctx.fillStyle = '#64748b';
     ctx.font = '600 15px Outfit, sans-serif';
-    ctx.fillText('ADVENTURE MOTION • REFLEX RIDGE', padX + 6, h - 24);
+    ctx.fillText(
+      `ADVENTURE MOTION • ${disciplineInfo.title.toUpperCase()}`,
+      padX + 6,
+      h - 24
+    );
 
     const photo: HighlightPhoto = {
       id: `snap-${now}-${this.photos.length}`,
@@ -137,6 +189,7 @@ class HighlightEngine {
       badgeText,
       timestamp: now,
       scoreAtMoment,
+      discipline: resolvedDiscipline,
     };
 
     this.photos.push(photo);
@@ -145,6 +198,10 @@ class HighlightEngine {
   }
 
   public async shareOrDownload(photo: HighlightPhoto): Promise<void> {
+    const disciplineTitle = getDisciplineInfo(
+      photo.discipline ?? this.activeDiscipline
+    ).title;
+
     try {
       const res = await fetch(photo.dataUrl);
       const blob = await res.blob();
@@ -155,7 +212,7 @@ class HighlightEngine {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           title: 'Adventure Motion Highlight!',
-          text: `${photo.caption} — ${photo.scoreAtMoment} Punkte in Reflex Ridge!`,
+          text: `${photo.caption} — ${photo.scoreAtMoment} Punkte in ${disciplineTitle}!`,
           files: [file],
         });
         return;
