@@ -6,7 +6,6 @@ import {
   Droplets,
   Sparkles,
   Play,
-  Lock,
   Trophy,
   SlidersHorizontal,
   Volume2,
@@ -20,6 +19,8 @@ import {
   HardHat,
   Maximize2,
   Minimize2,
+  User,
+  Users,
 } from 'lucide-react';
 import {
   AVATAR_PRESETS,
@@ -29,6 +30,8 @@ import {
   type AvatarPreset,
   type HighscoreMap,
   type PlayableDisciplineId,
+  type PlayerMode,
+  type PlayerSlot,
   type TrackDifficulty,
 } from '../types/game';
 import { CameraPiP } from './CameraPiP';
@@ -43,8 +46,12 @@ import {
 interface HubMenuProps {
   selectedDiscipline: PlayableDisciplineId;
   onSelectDiscipline: (discipline: PlayableDisciplineId) => void;
+  playerMode: PlayerMode;
+  onSelectPlayerMode: (mode: PlayerMode) => void;
   selectedAvatar: AvatarPreset;
   onSelectAvatar: (avatar: AvatarPreset) => void;
+  selectedAvatar2: AvatarPreset;
+  onSelectAvatar2: (avatar: AvatarPreset) => void;
   difficulty: TrackDifficulty;
   onSelectDifficulty: (diff: TrackDifficulty) => void;
   highscores: HighscoreMap;
@@ -93,6 +100,47 @@ const ACCESSORY_LABELS: Record<NonNullable<AvatarPreset['accessory']>, string> =
   cap: 'Scout-Cap',
 };
 
+const CARD_RIBBON_STYLES: Record<
+  PlayableDisciplineId,
+  { bg: string; iconColor: string; tape: string; stamp: string; stampText: string }
+> = {
+  'reflex-ridge': {
+    bg: 'bg-gradient-to-r from-[#cc3a10] via-[#f05a28] to-[#ffc82c]',
+    iconColor: 'text-[#cc3a10]',
+    tape: 'adv-tape-coral -top-2 left-6 -rotate-3',
+    stamp: 'adv-stamp-coral',
+    stampText: 'KLASSIKER',
+  },
+  'river-rush': {
+    bg: 'bg-gradient-to-r from-[#0b6fb8] via-[#1aa7ec] to-[#22b155]',
+    iconColor: 'text-[#0b6fb8]',
+    tape: 'adv-tape-sky -top-2 right-6 rotate-3',
+    stamp: 'adv-stamp-sky',
+    stampText: '18M WASSERFALL',
+  },
+  '20000-leaks': {
+    bg: 'bg-gradient-to-r from-[#1d4ed8] via-[#0284c7] to-[#0d9488]',
+    iconColor: 'text-[#1d4ed8]',
+    tape: 'adv-tape-sky -top-2 left-4 -rotate-2',
+    stamp: 'adv-stamp-sky',
+    stampText: 'NEU!',
+  },
+  rallyball: {
+    bg: 'bg-gradient-to-r from-[#e11d48] via-[#f97316] to-[#facc15]',
+    iconColor: 'text-[#e11d48]',
+    tape: 'adv-tape-coral -top-2 right-4 rotate-2',
+    stamp: 'adv-stamp-coral',
+    stampText: 'NEU!',
+  },
+  'space-pop': {
+    bg: 'bg-gradient-to-r from-[#7e22ce] via-[#a855f7] to-[#06b6d4]',
+    iconColor: 'text-[#7e22ce]',
+    tape: 'adv-tape-emerald -top-2 left-5 -rotate-2',
+    stamp: 'adv-stamp-gold',
+    stampText: 'NEU!',
+  },
+};
+
 function AccessoryIcon({
   accessory,
   className = 'w-4 h-4',
@@ -133,14 +181,9 @@ function DisciplineIcon({
   }
 }
 
-/** Crisp illustrated mini-postcard vignette for Reflex Ridge (sunlit canyon rails + sun) */
 function ReflexRidgeVignette() {
   return (
-    <svg
-      viewBox="0 0 180 62"
-      className="w-full h-full object-cover block"
-      aria-hidden="true"
-    >
+    <svg viewBox="0 0 180 56" className="w-full h-full object-cover block" aria-hidden="true">
       <defs>
         <linearGradient id="rr-sky" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#ff9f43" />
@@ -148,42 +191,22 @@ function ReflexRidgeVignette() {
           <stop offset="100%" stopColor="#fff3c4" />
         </linearGradient>
       </defs>
-      <rect width="180" height="62" fill="url(#rr-sky)" />
-      {/* Sun */}
-      <circle cx="136" cy="18" r="11" fill="#fff7b2" />
-      <circle cx="136" cy="18" r="7.5" fill="#ffe047" />
-      {/* Distant Canyon Mesas */}
-      <path
-        d="M0 44 L22 20 L48 20 L60 36 L86 24 L112 24 L126 38 L155 18 L180 28 L180 62 L0 62 Z"
-        fill="#d35424"
-        opacity="0.72"
-      />
-      <path
-        d="M0 50 L28 32 L54 44 L94 34 L128 46 L160 30 L180 42 L180 62 L0 62 Z"
-        fill="#a83912"
-      />
-      {/* Perspective Wooden Trestle & Golden Rails */}
-      <path d="M52 62 L85 36 L95 36 L128 62 Z" fill="#5b2e12" />
-      <path d="M62 62 L87 36" stroke="#ffe36e" strokeWidth="2.8" />
-      <path d="M118 62 L93 36" stroke="#ffe36e" strokeWidth="2.8" />
-      {/* Railroad Ties */}
-      <line x1="66" y1="56" x2="114" y2="56" stroke="#3a1c08" strokeWidth="2.5" />
-      <line x1="73" y1="49" x2="107" y2="49" stroke="#3a1c08" strokeWidth="2" />
-      <line x1="80" y1="43" x2="100" y2="43" stroke="#3a1c08" strokeWidth="1.6" />
-      {/* Gleaming Gold Pin */}
-      <circle cx="90" cy="27" r="4" fill="#ffe36e" stroke="#7c3f02" strokeWidth="1.5" />
+      <rect width="180" height="56" fill="url(#rr-sky)" />
+      <circle cx="136" cy="16" r="10" fill="#fff7b2" />
+      <circle cx="136" cy="16" r="6.5" fill="#ffe047" />
+      <path d="M0 40 L22 18 L48 18 L60 32 L86 22 L112 22 L126 34 L155 16 L180 26 L180 56 L0 56 Z" fill="#d35424" opacity="0.72" />
+      <path d="M0 46 L28 30 L54 40 L94 31 L128 42 L160 28 L180 38 L180 56 L0 56 Z" fill="#a83912" />
+      <path d="M52 56 L85 33 L95 33 L128 56 Z" fill="#5b2e12" />
+      <path d="M62 56 L87 33" stroke="#ffe36e" strokeWidth="2.6" />
+      <path d="M118 56 L93 33" stroke="#ffe36e" strokeWidth="2.6" />
+      <circle cx="90" cy="24" r="3.8" fill="#ffe36e" stroke="#7c3f02" strokeWidth="1.4" />
     </svg>
   );
 }
 
-/** Crisp illustrated mini-postcard vignette for River Rush (plunging waterfall + raft + rainbow) */
 function RiverRushVignette() {
   return (
-    <svg
-      viewBox="0 0 180 62"
-      className="w-full h-full object-cover block"
-      aria-hidden="true"
-    >
+    <svg viewBox="0 0 180 56" className="w-full h-full object-cover block" aria-hidden="true">
       <defs>
         <linearGradient id="riv-sky" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#1aa7ec" />
@@ -195,35 +218,16 @@ function RiverRushVignette() {
           <stop offset="100%" stopColor="#0284c7" />
         </linearGradient>
       </defs>
-      <rect width="180" height="62" fill="url(#riv-sky)" />
-      {/* Lush Jungle Canyon Cliffs */}
-      <path d="M0 16 L54 16 L62 62 L0 62 Z" fill="#1b7a43" />
-      <path d="M126 14 L180 14 L180 62 L118 62 Z" fill="#156536" />
-      <path d="M0 16 L54 16 L50 24 L0 24 Z" fill="#32c268" />
-      <path d="M126 14 L180 14 L180 22 L124 22 Z" fill="#2ab85e" />
-      {/* Plunging Parabolic Waterfall */}
-      <path
-        d="M54 16 Q90 12 126 14 L118 52 L62 52 Z"
-        fill="url(#riv-fall)"
-      />
-      {/* Vertical Whitewater Streaks */}
-      <line x1="72" y1="18" x2="69" y2="48" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" opacity="0.85" />
-      <line x1="90" y1="16" x2="90" y2="50" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.9" />
-      <line x1="108" y1="17" x2="111" y2="47" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.8" />
-      {/* Subtle Rainbow Mist Arc */}
-      <path
-        d="M68 48 Q90 30 112 48"
-        fill="none"
-        stroke="#ffe36e"
-        strokeWidth="2"
-        opacity="0.7"
-      />
-      {/* Turquoise Basin & Foam */}
-      <rect x="0" y="48" width="180" height="14" fill="#0b7cc2" />
-      <ellipse cx="90" cy="50" rx="34" ry="5" fill="#e6fbff" opacity="0.92" />
-      {/* Yellow/Orange Expedition Raft */}
-      <ellipse cx="90" cy="54" rx="14" ry="4.5" fill="#ff8533" stroke="#5e1502" strokeWidth="1.6" />
-      <ellipse cx="90" cy="53.2" rx="8.5" ry="2.2" fill="#ffd447" />
+      <rect width="180" height="56" fill="url(#riv-sky)" />
+      <path d="M0 14 L54 14 L62 56 L0 56 Z" fill="#1b7a43" />
+      <path d="M126 12 L180 12 L180 56 L118 56 Z" fill="#156536" />
+      <path d="M54 14 Q90 10 126 12 L118 46 L62 46 Z" fill="url(#riv-fall)" />
+      <line x1="72" y1="16" x2="69" y2="43" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.85" />
+      <line x1="90" y1="14" x2="90" y2="45" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" opacity="0.9" />
+      <line x1="108" y1="15" x2="111" y2="42" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.8" />
+      <rect x="0" y="43" width="180" height="13" fill="#0b7cc2" />
+      <ellipse cx="90" cy="45" rx="32" ry="4.5" fill="#e6fbff" opacity="0.92" />
+      <ellipse cx="90" cy="49" rx="13" ry="4" fill="#ff8533" stroke="#5e1502" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -231,8 +235,12 @@ function RiverRushVignette() {
 export const HubMenu: React.FC<HubMenuProps> = ({
   selectedDiscipline,
   onSelectDiscipline,
+  playerMode,
+  onSelectPlayerMode,
   selectedAvatar,
   onSelectAvatar,
+  selectedAvatar2,
+  onSelectAvatar2,
   difficulty,
   onSelectDifficulty,
   highscores,
@@ -241,14 +249,19 @@ export const HubMenu: React.FC<HubMenuProps> = ({
   muted,
   onToggleMute,
 }) => {
+  const [editingSlot, setEditingSlot] = useState<PlayerSlot>(0);
   const [fsActive, setFsActive] = useState<boolean>(isFullscreenActive);
   const [fsToast, setFsToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const unsub = subscribeFullscreenChange((active) => {
-      setFsActive(active);
-    });
+    if (playerMode === 1 && editingSlot !== 0) {
+      setEditingSlot(0);
+    }
+  }, [playerMode, editingSlot]);
+
+  useEffect(() => {
+    const unsub = subscribeFullscreenChange((active) => setFsActive(active));
     return () => {
       unsub();
       if (toastTimerRef.current !== null) {
@@ -259,9 +272,7 @@ export const HubMenu: React.FC<HubMenuProps> = ({
 
   const showToast = (msg: string) => {
     setFsToast(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
       setFsToast(null);
       toastTimerRef.current = null;
@@ -282,55 +293,62 @@ export const HubMenu: React.FC<HubMenuProps> = ({
   const playableDisciplines = DISCIPLINES.filter(
     (d): d is typeof d & { id: PlayableDisciplineId } => d.playable
   );
-  const upcomingDisciplines = DISCIPLINES.filter((d) => !d.playable);
+  const featuredTop = playableDisciplines.slice(0, 2); // Reflex Ridge, River Rush
+  const arenaBottom = playableDisciplines.slice(2, 5); // 1000 Lecks, Rally Ball, Raumknall
 
   const activeInfo = getDisciplineInfo(selectedDiscipline);
   const isRiver = selectedDiscipline === 'river-rush';
   const activeScores = highscores[selectedDiscipline];
   const currentRecord = activeScores?.[difficulty] ?? 0;
 
+  const activeEditingAvatar = editingSlot === 0 ? selectedAvatar : selectedAvatar2;
+  const handlePickAvatar = (av: AvatarPreset) => {
+    soundEngine.unlock();
+    soundEngine.playSelect();
+    if (editingSlot === 0) onSelectAvatar(av);
+    else onSelectAvatar2(av);
+  };
+
+  const launchModeSuffix =
+    playerMode === 2 ? (isRiver ? ' (2P COOP)' : ' (2P SPLIT)') : '';
+
   return (
-    <div className="relative z-10 w-full h-[100dvh] flex flex-col p-2 sm:p-3 lg:p-5 [@media(max-height:480px)]:p-2 overflow-hidden bg-transparent">
+    <div className="relative z-10 w-full h-[100dvh] flex flex-col p-2 sm:p-3 lg:p-4 [@media(max-height:480px)]:p-1.5 overflow-hidden bg-transparent">
       {/* Non-blocking German Fullscreen Toast */}
       {fsToast && (
         <div
           role="status"
-          className="fixed top-14 sm:top-16 right-3 sm:right-6 z-50 max-w-xs sm:max-w-sm adv-parchment-card adv-stitched rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm font-extrabold text-[#3b200c] shadow-2xl animate-adv-stamp"
+          className="fixed top-14 sm:top-16 right-3 sm:right-6 z-50 max-w-xs sm:max-w-sm adv-parchment-card adv-stitched rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-extrabold text-[#3b200c] shadow-2xl animate-adv-stamp"
         >
           {fsToast}
         </div>
       )}
 
-      {/* Side-by-side 12-col layout from sm (640px) upward so 844x390 AND 1280x720 keep the 3D Avatar unobstructed on the left! */}
-      <div className="flex-1 min-h-0 grid grid-cols-12 gap-2 sm:gap-3 lg:gap-5 items-stretch max-w-[1440px] w-full mx-auto">
-        {/* LEFT (~33%): OPEN 3D HERO STAGE — live 3D Avatar stands unobstructed! */}
+      <div className="flex-1 min-h-0 grid grid-cols-12 gap-2 sm:gap-3 lg:gap-4 items-stretch max-w-[1440px] w-full mx-auto">
+        {/* LEFT (~33%): OPEN 3D HERO STAGE — live 3D Avatar unobstructed! */}
         <div className="col-span-4 flex flex-col justify-between min-h-0 pointer-events-none">
           {/* Compact Carved-Wood Hero Nameplate (top-left) */}
-          <div className="pointer-events-auto self-start relative adv-wood-panel rounded-2xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center gap-2 max-w-full">
-            <span
-              aria-hidden="true"
-              className="adv-pin adv-pin-gold -top-1.5 -right-1.5"
-            />
+          <div className="pointer-events-auto self-start relative adv-wood-panel rounded-2xl px-2.5 sm:px-3.5 py-1.5 flex items-center gap-2 max-w-full">
+            <span aria-hidden="true" className="adv-pin adv-pin-gold -top-1.5 -right-1.5" />
             <div
-              className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl border-2 border-[#ffe36e] flex items-center justify-center shadow-inner shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border-2 border-[#ffe36e] flex items-center justify-center shadow-inner shrink-0"
               style={{ backgroundColor: selectedAvatar.shirtColor }}
             >
               <AccessoryIcon
                 accessory={selectedAvatar.accessory}
-                className="w-4 h-4 sm:w-5 sm:h-5 text-[#3b200c]"
+                className="w-4 h-4 text-[#3b200c]"
               />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="adv-title-emboss-sm text-sm sm:text-lg lg:text-xl text-[#ffe36e] leading-none truncate">
-                  {selectedAvatar.name}
-                </span>
-                <span className="hidden lg:inline-block px-1.5 py-0.5 rounded-full bg-[#3a1c08]/75 border border-[#f5c84c]/50 text-[9px] font-extrabold uppercase text-[#fff8e6] shrink-0">
-                  {ACCESSORY_LABELS[selectedAvatar.accessory ?? 'goggles']}
+                <span className="adv-title-emboss-sm text-sm sm:text-base lg:text-lg text-[#ffe36e] leading-none truncate">
+                  {playerMode === 2
+                    ? `${selectedAvatar.name} & ${selectedAvatar2.name}`
+                    : selectedAvatar.name}
                 </span>
               </div>
               <div className="text-[10px] sm:text-xs font-bold text-[#f5e6c4] truncate mt-0.5">
-                {selectedAvatar.tagline}
+                {playerMode === 2 ? '2-Spieler-Team bereit!' : selectedAvatar.tagline}
               </div>
             </div>
           </div>
@@ -338,44 +356,91 @@ export const HubMenu: React.FC<HubMenuProps> = ({
           {/* Open transparent middle space for the 3D Avatar + wooden dock */}
           <div className="flex-1 min-h-0" />
 
-          {/* Bottom-left: 4 Chunky Tactile Hero Selector Pills neatly below avatar boots */}
+          {/* Bottom-left: Avatar Selector (with P1/P2 tab when playerMode === 2) + optional PiP */}
           <div className="pointer-events-auto space-y-1 sm:space-y-1.5 shrink-0">
-            <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#522b11]/90 border-2 border-[#3a1c08] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[#ffe36e] shadow">
-              <span>Abenteurer</span>
+            <div className="flex items-center justify-between gap-1.5">
+              {playerMode === 2 ? (
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#522b11]/95 border-2 border-[#3a1c08] shadow">
+                  <button
+                    type="button"
+                    data-gesture-target="true"
+                    onClick={() => {
+                      soundEngine.playHoverTick();
+                      setEditingSlot(0);
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase cursor-pointer transition ${
+                      editingSlot === 0
+                        ? 'bg-[#22d3ee] text-[#083344]'
+                        : 'text-[#fff8e6]/80 hover:text-white'
+                    }`}
+                  >
+                    P1: {selectedAvatar.name}
+                  </button>
+                  <button
+                    type="button"
+                    data-gesture-target="true"
+                    onClick={() => {
+                      soundEngine.playHoverTick();
+                      setEditingSlot(1);
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase cursor-pointer transition ${
+                      editingSlot === 1
+                        ? 'bg-[#fb923c] text-[#431407]'
+                        : 'text-[#fff8e6]/80 hover:text-white'
+                    }`}
+                  >
+                    P2: {selectedAvatar2.name}
+                  </button>
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#522b11]/90 border-2 border-[#3a1c08] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[#ffe36e] shadow">
+                  <span>Abenteurer</span>
+                </div>
+              )}
+
+              {!poseEngine.isDemoMode() && (
+                <div className="adv-short-hide p-0.5 rounded-lg bg-[#522b11] border-2 border-[#3a1c08] shadow shrink-0">
+                  <CameraPiP
+                    visible
+                    size="sm"
+                    playerMode={playerMode}
+                    className="!w-20 lg:!w-28"
+                  />
+                </div>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+
+            <div className="grid grid-cols-2 gap-1 sm:gap-1.5">
               {AVATAR_PRESETS.map((av) => {
-                const active = selectedAvatar.id === av.id;
+                const active = activeEditingAvatar.id === av.id;
                 return (
                   <button
                     type="button"
                     key={av.id}
                     data-gesture-target="true"
-                    onClick={() => {
-                      soundEngine.unlock();
-                      soundEngine.playSelect();
-                      onSelectAvatar(av);
-                    }}
-                    className={`adv-btn px-2 sm:px-2.5 py-1 sm:py-1.5 lg:py-2 text-left justify-start ${
-                      active ? 'adv-btn-gold' : 'adv-btn-parchment'
+                    onClick={() => handlePickAvatar(av)}
+                    className={`adv-btn px-2 py-1 sm:py-1.5 text-left justify-start ${
+                      active
+                        ? editingSlot === 1
+                          ? 'adv-btn-coral'
+                          : 'adv-btn-gold'
+                        : 'adv-btn-parchment'
                     }`}
                   >
                     <span
-                      className="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg border-2 border-[#3a1c08] shrink-0 flex items-center justify-center relative"
+                      className="w-5 h-5 sm:w-6 sm:h-6 rounded-md border-2 border-[#3a1c08] shrink-0 flex items-center justify-center"
                       style={{ backgroundColor: av.shirtColor }}
                     >
                       <span
-                        className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-white/80"
-                        style={{
-                          backgroundColor: av.scarfColor ?? av.accentColor,
-                        }}
+                        className="w-2 h-2 rounded-full border border-white/80"
+                        style={{ backgroundColor: av.scarfColor ?? av.accentColor }}
                       />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block font-display text-xs sm:text-sm leading-none truncate">
                         {av.name}
                       </span>
-                      <span className="adv-short-hide block font-sans text-[9px] sm:text-[10px] font-extrabold opacity-75 truncate mt-0.5">
+                      <span className="adv-short-hide block font-sans text-[9px] font-extrabold opacity-75 truncate mt-0.5">
                         {ACCESSORY_LABELS[av.accessory ?? 'goggles']}
                       </span>
                     </span>
@@ -386,40 +451,68 @@ export const HubMenu: React.FC<HubMenuProps> = ({
           </div>
         </div>
 
-        {/* CENTER-RIGHT (~67%): SCRAPBOOK / COLLAGE EXPEDITION TRAIL BOARD */}
-        <div className="col-span-8 flex flex-col justify-between gap-1.5 sm:gap-2 lg:gap-3.5 [@media(max-height:480px)]:gap-2 min-h-0">
-          {/* Carved Wooden Basecamp Header Signboard */}
-          <header className="adv-wood-panel shrink-0 rounded-2xl lg:rounded-3xl px-3 sm:px-4 py-1.5 sm:py-2.5 [@media(max-height:480px)]:py-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 sm:w-9 sm:h-9 lg:w-10 lg:h-10 rounded-xl bg-[#ffc82c] border-2 sm:border-[3px] border-[#3a1c08] flex items-center justify-center shadow-md shrink-0">
-                <Compass className="w-4 h-4 sm:w-5 sm:h-5 text-[#3b200c]" />
+        {/* CENTER-RIGHT (~67%): 5-GAME SCRAPBOOK / COLLAGE EXPEDITION TRAIL BOARD */}
+        <div className="col-span-8 flex flex-col justify-between gap-1.5 sm:gap-2 lg:gap-2.5 [@media(max-height:480px)]:gap-1.5 min-h-0">
+          {/* Carved Wooden Basecamp Header Signboard + 1P/2P Toggle */}
+          <header className="adv-wood-panel shrink-0 rounded-2xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 [@media(max-height:480px)]:py-1 flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#ffc82c] border-2 border-[#3a1c08] flex items-center justify-center shadow shrink-0">
+                <Compass className="w-4 h-4 text-[#3b200c]" />
               </div>
-              <div className="min-w-0">
-                <div className="adv-short-hide text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#ffe36e] truncate">
-                  {poseEngine.isDemoMode()
-                    ? 'Demo-Modus • Tastatur & Touch'
-                    : 'Kamera-Tracking • Gesten-Menü'}
-                </div>
-                <h1
-                  className="adv-title-emboss-sm text-[#fff8e6] leading-none truncate"
-                  style={{ fontSize: 'clamp(0.95rem, 3.2vh, 1.8rem)' }}
-                >
-                  EXPEDITION BASECAMP
-                </h1>
-              </div>
+              <h1
+                className="adv-title-emboss-sm text-[#fff8e6] leading-none truncate"
+                style={{ fontSize: 'clamp(0.85rem, 2.7vh, 1.45rem)' }}
+              >
+                BASECAMP
+              </h1>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Prominent 1 SPIELER / 2 SPIELER Toggle */}
+            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#3a1c08]/80 border-2 border-[#f5c84c]/40 shrink-0">
+              <button
+                type="button"
+                data-gesture-target="true"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playSelect();
+                  onSelectPlayerMode(1);
+                }}
+                className={`adv-btn px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs !border-b-[3px] ${
+                  playerMode === 1 ? 'adv-btn-gold' : 'adv-btn-wood'
+                }`}
+              >
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span>1P</span>
+                <span className="hidden lg:inline">SPIELER</span>
+              </button>
+              <button
+                type="button"
+                data-gesture-target="true"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playSelect();
+                  onSelectPlayerMode(2);
+                }}
+                className={`adv-btn px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs !border-b-[3px] ${
+                  playerMode === 2 ? 'adv-btn-emerald' : 'adv-btn-wood'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span>2P</span>
+                <span className="hidden lg:inline">SPIELER</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               {!poseEngine.isDemoMode() && (
                 <button
                   type="button"
                   data-gesture-target="true"
                   onClick={() => void poseEngine.switchCamera()}
-                  className="adv-btn adv-btn-parchment px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs"
+                  className="adv-btn adv-btn-parchment px-2 py-1 text-[11px]"
                   title="Kamera wechseln"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-[#7a441f]" />
-                  <span className="hidden lg:inline">Kamera</span>
                 </button>
               )}
 
@@ -427,18 +520,17 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                 type="button"
                 data-gesture-target="true"
                 onClick={onRecalibrate}
-                className="adv-btn adv-btn-parchment px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs"
+                className="adv-btn adv-btn-parchment px-2 py-1 text-[11px]"
                 title="Neu kalibrieren"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-[#e88c14]" />
-                <span className="hidden md:inline">Kalibrieren</span>
               </button>
 
               <button
                 type="button"
                 data-gesture-target="true"
                 onClick={handleToggleFullscreen}
-                className={`adv-btn px-2.5 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs ${
+                className={`adv-btn px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs ${
                   fsActive ? 'adv-btn-emerald' : 'adv-btn-gold'
                 }`}
                 title={fsActive ? 'Vollbild beenden' : 'Vollbild aktivieren'}
@@ -446,12 +538,12 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                 {fsActive ? (
                   <>
                     <Minimize2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>VOLLBILD AUS</span>
+                    <span className="hidden sm:inline">VOLLBILD AUS</span>
                   </>
                 ) : (
                   <>
                     <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>VOLLBILD</span>
+                    <span className="hidden sm:inline">VOLLBILD</span>
                   </>
                 )}
               </button>
@@ -460,7 +552,7 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                 type="button"
                 data-gesture-target="true"
                 onClick={onToggleMute}
-                className="adv-btn adv-btn-parchment px-2 sm:px-2.5 py-1 sm:py-1.5 text-xs"
+                className="adv-btn adv-btn-parchment px-2 py-1 text-xs"
                 title={muted ? 'Ton einschalten' : 'Ton ausschalten'}
               >
                 {muted ? (
@@ -472,152 +564,170 @@ export const HubMenu: React.FC<HubMenuProps> = ({
             </div>
           </header>
 
-          {/* 2 Bold Scrapbook Postcard Discipline Cards */}
-          <div className="grid grid-cols-2 gap-2 lg:gap-4 [@media(min-height:501px)]:flex-1 shrink-0 min-h-0">
-            {playableDisciplines.map((d) => {
-              const selected = selectedDiscipline === d.id;
-              const isCardRiver = d.id === 'river-rush';
-              const cardBest = highscores[d.id]?.[difficulty] ?? 0;
+          {/* ALL 5 PLAYABLE SCRAPBOOK DISCIPLINE CARDS (2 featured top + 3 arena bottom) */}
+          <div className="flex-1 min-h-0 flex flex-col gap-1.5 sm:gap-2 lg:gap-2.5">
+            {/* Row 1: Reflex Ridge & River Rush */}
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2.5 lg:gap-3 [@media(min-height:501px)]:flex-[1.15] shrink-0 min-h-0">
+              {featuredTop.map((d) => {
+                const selected = selectedDiscipline === d.id;
+                const style = CARD_RIBBON_STYLES[d.id];
+                const isCardRiver = d.id === 'river-rush';
+                const cardBest = highscores[d.id]?.[difficulty] ?? 0;
 
-              return (
-                <button
-                  type="button"
-                  key={d.id}
-                  data-gesture-target="true"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playSelect();
-                    onSelectDiscipline(d.id);
-                  }}
-                  className={`relative adv-parchment-card adv-map-lines adv-stitched adv-parchment-card-interactive rounded-2xl lg:rounded-3xl text-left flex flex-col cursor-pointer min-h-0 overflow-visible ${
-                    isCardRiver ? 'rotate-[0.65deg]' : '-rotate-[0.65deg]'
-                  } ${
-                    selected
-                      ? 'ring-3 lg:ring-4 ring-[#ffc82c] !border-[#e88c14] z-10'
-                      : 'opacity-95'
-                  }`}
-                >
-                  {/* Washi-Tape & Push-Pin Collage Decorations */}
-                  <span
-                    aria-hidden="true"
-                    className={`adv-tape ${
-                      isCardRiver
-                        ? 'adv-tape-sky -top-2 right-6 rotate-3'
-                        : 'adv-tape-coral -top-2 left-6 -rotate-3'
-                    }`}
-                  />
-                  <span
-                    aria-hidden="true"
-                    className={`adv-pin ${
-                      isCardRiver
-                        ? 'adv-pin-sky top-2 left-2.5'
-                        : 'adv-pin-gold top-2 right-2.5'
-                    }`}
-                  />
-
-                  {/* Illustrated Sunlit Ribbon Header */}
-                  <div
-                    className={`relative z-10 shrink-0 px-2.5 sm:px-3.5 py-1.5 sm:py-2 lg:py-2.5 [@media(max-height:480px)]:py-1.5 rounded-t-[14px] lg:rounded-t-[20px] flex items-center justify-between gap-1.5 border-b-2 border-[#3a1c08]/25 ${
-                      isCardRiver
-                        ? 'bg-gradient-to-r from-[#0b6fb8] via-[#1aa7ec] to-[#22b155]'
-                        : 'bg-gradient-to-r from-[#cc3a10] via-[#f05a28] to-[#ffc82c]'
+                return (
+                  <button
+                    type="button"
+                    key={d.id}
+                    data-gesture-target="true"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playSelect();
+                      onSelectDiscipline(d.id);
+                    }}
+                    className={`relative adv-parchment-card adv-map-lines adv-stitched adv-parchment-card-interactive rounded-2xl text-left flex flex-col cursor-pointer min-h-0 overflow-visible ${
+                      isCardRiver ? 'rotate-[0.45deg]' : '-rotate-[0.45deg]'
+                    } ${
+                      selected
+                        ? 'ring-3 lg:ring-4 ring-[#ffc82c] !border-[#e88c14] z-10'
+                        : 'opacity-95'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                      <div className="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-lg sm:rounded-xl bg-[#fff8e6] border-2 border-[#3a1c08] flex items-center justify-center shadow shrink-0">
-                        <DisciplineIcon
-                          icon={d.icon}
-                          className={`w-4 h-4 sm:w-5 sm:h-5 ${
-                            isCardRiver ? 'text-[#0b6fb8]' : 'text-[#cc3a10]'
-                          }`}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div
-                          className="adv-title-emboss-sm text-[#fff8e6] leading-none truncate"
-                          style={{ fontSize: 'clamp(0.85rem, 2.7vh, 1.35rem)' }}
-                        >
-                          {d.title}
+                    <span aria-hidden="true" className={`adv-tape ${style.tape}`} />
+                    <div
+                      className={`relative z-10 shrink-0 px-2.5 sm:px-3 py-1.5 [@media(max-height:480px)]:py-1 rounded-t-[13px] flex items-center justify-between gap-1 border-b-2 border-[#3a1c08]/25 ${style.bg}`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#fff8e6] border-2 border-[#3a1c08] flex items-center justify-center shadow shrink-0">
+                          <DisciplineIcon icon={d.icon} className={`w-4 h-4 ${style.iconColor}`} />
                         </div>
-                        <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[#fff8e6]/90 truncate mt-0.5">
-                          {d.subtitle}
+                        <div className="min-w-0">
+                          <div
+                            className="adv-title-emboss-sm text-[#fff8e6] leading-none truncate"
+                            style={{ fontSize: 'clamp(0.8rem, 2.3vh, 1.15rem)' }}
+                          >
+                            {d.title}
+                          </div>
+                          <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#fff8e6]/90 truncate">
+                            {d.subtitle}
+                          </div>
                         </div>
                       </div>
-                    </div>
-
-                    {selected ? (
-                      <span className="px-2 py-0.5 rounded-full bg-[#ffc82c] border-2 border-[#3a1c08] text-[#3b200c] text-[9px] sm:text-[10px] font-black uppercase flex items-center gap-0.5 shadow shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Aktiv</span>
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-full bg-[#fff8e6]/90 border border-[#3a1c08]/30 text-[#3b200c] text-[9px] sm:text-[10px] font-extrabold uppercase shrink-0">
-                        Wählen
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Postcard Body with Mini-Illustration Vignette + Rubber Stamp */}
-                  <div className="relative z-10 p-2 sm:p-3 lg:p-3.5 [@media(max-height:480px)]:p-2 flex-1 min-h-0 flex flex-col justify-between gap-1.5 lg:gap-2.5">
-                    {/* Mini-Polaroid / Postcard Vignette + Rubber Stamp (hidden on short <=500px mobile landscape) */}
-                    <div className="adv-short-hide relative flex-1 min-h-[38px] max-h-[86px] rounded-xl overflow-hidden border-2 border-[#fffdf5] shadow-md ring-1 ring-[#b88950]/50">
-                      {isCardRiver ? (
-                        <RiverRushVignette />
-                      ) : (
-                        <ReflexRidgeVignette />
-                      )}
-                      <span
-                        className={`adv-stamp absolute bottom-1 right-1.5 bg-[#fff8e6]/92 ${
-                          isCardRiver ? 'adv-stamp-sky' : 'adv-stamp-coral'
-                        }`}
-                      >
-                        {isCardRiver ? 'NEU: WASSERFÄLLE' : 'SPIELBAR'}
-                      </span>
-                    </div>
-
-                    <p className="adv-short-hide text-[11px] lg:text-xs font-bold text-[#5c3618] leading-snug line-clamp-2">
-                      {d.description}
-                    </p>
-
-                    <div className="pt-1 [@media(max-height:480px)]:pt-0 [@media(max-height:480px)]:border-t-0 border-t-2 border-dashed border-[#c99d62]/50 flex items-center justify-between gap-1 shrink-0">
-                      <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-extrabold text-[#7a441f] truncate">
-                        <Trophy className="w-3.5 h-3.5 text-[#e88c14] shrink-0" />
-                        <span className="truncate">
-                          Rekord ({DIFFICULTY_LABELS[difficulty]})
+                      {selected && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#ffc82c] border-2 border-[#3a1c08] text-[#3b200c] text-[9px] font-black uppercase flex items-center gap-0.5 shrink-0">
+                          <CheckCircle2 className="w-3 h-3" />
                         </span>
-                      </span>
-                      <span className="adv-wax-seal text-[11px] sm:text-xs px-2 py-0.5 shrink-0">
-                        {cardBest > 0 ? cardBest.toLocaleString('de-DE') : '—'}
-                      </span>
+                      )}
                     </div>
-                  </div>
-                </button>
-              );
-            })}
+
+                    <div className="relative z-10 px-2.5 py-1.5 [@media(max-height:480px)]:py-1 flex-1 min-h-0 flex flex-col justify-between gap-1">
+                      <div className="adv-short-hide relative flex-1 min-h-[30px] max-h-[58px] rounded-lg overflow-hidden border-2 border-[#fffdf5] shadow-sm ring-1 ring-[#b88950]/50">
+                        {isCardRiver ? <RiverRushVignette /> : <ReflexRidgeVignette />}
+                        <span className={`adv-stamp absolute bottom-0.5 right-1 bg-[#fff8e6]/92 ${style.stamp}`}>
+                          {playerMode === 2
+                            ? isCardRiver
+                              ? '2P COOP!'
+                              : '2P SPLIT'
+                            : style.stampText}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#7a441f] truncate">
+                          <Trophy className="w-3 h-3 text-[#e88c14] shrink-0" />
+                          <span className="truncate">{DIFFICULTY_LABELS[difficulty]}</span>
+                        </span>
+                        <span className="adv-wax-seal text-[10px] px-1.5 py-0.5 shrink-0">
+                          {cardBest > 0 ? cardBest.toLocaleString('de-DE') : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Row 2: 1000 Lecks, Rally Ball & Raumknall (ALL 3 PLAYABLE!) */}
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5 [@media(min-height:501px)]:flex-[0.85] shrink-0 min-h-0">
+              {arenaBottom.map((d, idx) => {
+                const selected = selectedDiscipline === d.id;
+                const style = CARD_RIBBON_STYLES[d.id];
+                const cardBest = highscores[d.id]?.[difficulty] ?? 0;
+
+                return (
+                  <button
+                    type="button"
+                    key={d.id}
+                    data-gesture-target="true"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playSelect();
+                      onSelectDiscipline(d.id);
+                    }}
+                    className={`relative adv-parchment-card adv-map-lines adv-stitched adv-parchment-card-interactive rounded-2xl text-left flex flex-col cursor-pointer min-h-0 overflow-visible ${
+                      idx === 1 ? 'rotate-[0.35deg]' : '-rotate-[0.35deg]'
+                    } ${
+                      selected
+                        ? 'ring-3 lg:ring-4 ring-[#ffc82c] !border-[#e88c14] z-10'
+                        : 'opacity-95'
+                    }`}
+                  >
+                    <span aria-hidden="true" className={`adv-tape ${style.tape}`} />
+                    <div
+                      className={`relative z-10 shrink-0 px-2 sm:px-2.5 py-1.5 [@media(max-height:480px)]:py-1 rounded-t-[13px] flex items-center justify-between gap-1 border-b-2 border-[#3a1c08]/25 ${style.bg}`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="w-6 h-6 rounded-lg bg-[#fff8e6] border-2 border-[#3a1c08] flex items-center justify-center shadow shrink-0">
+                          <DisciplineIcon icon={d.icon} className={`w-3.5 h-3.5 ${style.iconColor}`} />
+                        </div>
+                        <div className="min-w-0">
+                          <div
+                            className="adv-title-emboss-sm text-[#fff8e6] leading-none truncate"
+                            style={{ fontSize: 'clamp(0.75rem, 2.1vh, 1.05rem)' }}
+                          >
+                            {d.title}
+                          </div>
+                          <div className="adv-short-hide text-[8px] sm:text-[9px] font-extrabold uppercase tracking-wider text-[#fff8e6]/90 truncate">
+                            {d.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                      {selected && (
+                        <CheckCircle2 className="w-4 h-4 text-[#ffe36e] shrink-0 drop-shadow" />
+                      )}
+                    </div>
+
+                    <div className="relative z-10 px-2 sm:px-2.5 py-1 sm:py-1.5 flex-1 min-h-0 flex flex-col justify-between gap-1">
+                      <p className="adv-short-hide text-[10px] lg:text-[11px] font-bold text-[#5c3618] leading-snug line-clamp-2">
+                        {d.description}
+                      </p>
+                      <div className="flex items-center justify-between gap-1 shrink-0">
+                        <span className={`adv-stamp !text-[8px] !px-1.5 !py-0 ${style.stamp}`}>
+                          {playerMode === 2 ? '2P SPLIT' : style.stampText}
+                        </span>
+                        <span className="adv-wax-seal text-[10px] px-1.5 py-0.5 shrink-0">
+                          {cardBest > 0 ? cardBest.toLocaleString('de-DE') : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Expedition Difficulty & Giant Launch Panel */}
-          <div className="relative adv-parchment-card adv-stitched shrink-0 rounded-2xl lg:rounded-3xl p-2 sm:p-3 lg:p-4 [@media(max-height:480px)]:p-2 space-y-1.5 sm:space-y-2.5 lg:space-y-3 [@media(max-height:480px)]:space-y-1.5">
-            <span
-              aria-hidden="true"
-              className="adv-tape adv-tape-emerald -top-2 left-1/2 -translate-x-1/2 rotate-1"
-            />
-
+          <div className="relative adv-parchment-card adv-stitched shrink-0 rounded-2xl p-2 sm:p-2.5 lg:p-3 [@media(max-height:480px)]:p-1.5 space-y-1.5 lg:space-y-2">
             <div className="relative z-10 flex items-center justify-between gap-2">
               <div className="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-[#7a441f] truncate">
-                Route für{' '}
-                <span className="text-[#3b200c]">{activeInfo.title}</span>
+                Route für <span className="text-[#3b200c]">{activeInfo.title}</span>
               </div>
-              <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#ffc82c]/35 border border-[#c99d62] text-[10px] sm:text-xs font-extrabold text-[#3b200c] shrink-0">
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ffc82c]/35 border border-[#c99d62] text-[10px] font-extrabold text-[#3b200c] shrink-0">
                 <Trophy className="w-3 h-3 text-[#b86600]" />
-                <span>
-                  Bestwert: {currentRecord.toLocaleString('de-DE')} Pkt.
-                </span>
+                <span>Bestwert: {currentRecord.toLocaleString('de-DE')} Pkt.</span>
               </div>
             </div>
 
-            {/* 4 Tactile Difficulty Trail Tabs */}
-            <div className="relative z-10 grid grid-cols-4 gap-1.5 lg:gap-2.5">
+            <div className="relative z-10 grid grid-cols-4 gap-1.5 lg:gap-2">
               {DIFFICULTIES.map((d) => {
                 const active = difficulty === d.id;
                 const diffScore = activeScores?.[d.id] ?? 0;
@@ -631,7 +741,7 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                       soundEngine.playHoverTick();
                       onSelectDifficulty(d.id);
                     }}
-                    className={`adv-btn flex-col items-start justify-between px-2 py-1 sm:p-2 lg:p-2.5 text-left ${
+                    className={`adv-btn flex-col items-start justify-between px-2 py-1 sm:p-1.5 lg:p-2 text-left ${
                       active
                         ? isRiver
                           ? 'adv-btn-sky'
@@ -640,77 +750,41 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                     }`}
                   >
                     <div className="w-full min-w-0">
-                      <div className="font-display text-xs sm:text-sm lg:text-base leading-tight truncate">
+                      <div className="font-display text-xs sm:text-sm leading-tight truncate">
                         {d.label}
                       </div>
-                      <div className="font-sans text-[9px] sm:text-[10px] font-bold opacity-85 leading-tight truncate">
+                      <div className="adv-short-hide font-sans text-[9px] font-bold opacity-85 leading-tight truncate">
                         {isRiver ? d.riverSub : d.sub}
                       </div>
                     </div>
-                    <div className="adv-short-hide font-sans text-[10px] font-black flex items-center gap-1 pt-0.5 opacity-90">
-                      <Trophy className="w-3 h-3 shrink-0" />
-                      <span>
-                        {diffScore > 0
-                          ? diffScore.toLocaleString('de-DE')
-                          : '—'}
-                      </span>
+                    <div className="adv-short-hide font-sans text-[9px] font-black flex items-center gap-1 opacity-90">
+                      <Trophy className="w-2.5 h-2.5 shrink-0" />
+                      <span>{diffScore > 0 ? diffScore.toLocaleString('de-DE') : '—'}</span>
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Giant Physical Launch CTA */}
             <button
               type="button"
               data-gesture-target="true"
               onClick={() => onStartDiscipline(selectedDiscipline)}
-              className={`relative z-10 w-full py-2 sm:py-3 lg:py-4 adv-btn ${
+              className={`relative z-10 w-full py-1.5 sm:py-2.5 lg:py-3 adv-btn ${
                 isRiver ? 'adv-btn-emerald' : 'adv-btn-gold'
               }`}
-              style={{ fontSize: 'clamp(1rem, 3.2vh, 1.75rem)' }}
+              style={{ fontSize: 'clamp(0.95rem, 3vh, 1.55rem)' }}
             >
               <Play
-                className={`w-5 h-5 sm:w-6 sm:h-6 shrink-0 ${
+                className={`w-5 h-5 shrink-0 ${
                   isRiver ? 'fill-white' : 'fill-[#3a1b07]'
                 }`}
               />
               <span className="truncate">
-                {activeInfo.title.toUpperCase()} STARTEN!
+                {activeInfo.title.toUpperCase()}
+                {launchModeSuffix} STARTEN!
               </span>
             </button>
-          </div>
-
-          {/* Compact Bottom Wooden Signposts for Upcoming Disciplines + Live PiP */}
-          <div className="shrink-0 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 overflow-hidden">
-              {upcomingDisciplines.map((d) => (
-                <div
-                  key={d.id}
-                  className="adv-wood-panel rounded-xl px-2.5 py-1 flex items-center gap-1.5 opacity-90 shrink-0"
-                  title={`${d.title} — Bald verfügbar`}
-                >
-                  <DisciplineIcon
-                    icon={d.icon}
-                    className="w-3.5 h-3.5 text-[#ffe36e]"
-                  />
-                  <span className="font-display text-[11px] sm:text-xs text-[#fff8e6]">
-                    {d.title}
-                  </span>
-                  <Lock className="w-3 h-3 text-[#f5e6c4]/70" />
-                </div>
-              ))}
-            </div>
-
-            {!poseEngine.isDemoMode() && (
-              <div className="p-1 rounded-xl bg-[#522b11] border-2 border-[#3a1c08] shadow-lg shrink-0">
-                <CameraPiP
-                  visible
-                  size="sm"
-                  className="!w-24 sm:!w-36 lg:!w-44"
-                />
-              </div>
-            )}
           </div>
         </div>
       </div>

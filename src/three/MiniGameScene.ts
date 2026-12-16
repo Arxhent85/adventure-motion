@@ -3,13 +3,15 @@ import type {
   HudSnapshot,
   MedalTier,
   PlayableDisciplineId,
+  PlayerMode,
+  PlayerSlot,
   RunResult,
   TrackDifficulty,
 } from '../types/game';
 
 /**
  * Shared initialization options passed to every playable 3D mini-game scene
- * (e.g. ReflexRidgeScene, RiverRushScene).
+ * (ReflexRidgeScene, RiverRushScene, ThousandLeaksScene, RallyBallScene, SpacePopScene).
  */
 export interface MiniGameSceneOptions {
   container: HTMLElement;
@@ -17,6 +19,14 @@ export interface MiniGameSceneOptions {
   difficulty: TrackDifficulty;
   onHudUpdate: (hud: HudSnapshot) => void;
   onFinish: (result: RunResult) => void;
+  /** Player slot (0 = P1, 1 = P2) read from poseEngine.getPlayerPose(playerIndex) in splitscreen */
+  playerIndex?: PlayerSlot;
+  /** 1 = solo, 2 = 2-player (used by RiverRushScene for 2P Coop Boat!) */
+  playerMode?: PlayerMode;
+  /** Second player's avatar preset (used by RiverRushScene in 2P Coop Boat mode) */
+  avatarPreset2?: AvatarPreset;
+  /** True when mounted side-by-side in 2P Splitscreen so scenes can tune FOV/DPR for 60 FPS */
+  isSplitscreen?: boolean;
 }
 
 /**

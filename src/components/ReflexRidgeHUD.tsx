@@ -12,15 +12,18 @@ import {
   Coins,
   Waves,
   Mountain,
+  Droplets,
   Sparkles,
   Maximize2,
   Minimize2,
+  Users,
 } from 'lucide-react';
 import {
   getDisciplineInfo,
   DIFFICULTY_LABELS,
   type HudSnapshot,
   type PlayableDisciplineId,
+  type PlayerMode,
   type TrackDifficulty,
 } from '../types/game';
 import {
@@ -36,6 +39,7 @@ interface ReflexRidgeHUDProps {
   hud: HudSnapshot;
   discipline?: PlayableDisciplineId;
   difficulty: TrackDifficulty;
+  playerMode?: PlayerMode;
   showPiP: boolean;
   onTogglePiP: () => void;
   onTogglePause: () => void;
@@ -46,10 +50,48 @@ interface ReflexRidgeHUDProps {
 const HIT_TEXT_PATTERN =
   /autsch|treffer|kollision|schaden|aua|hit|crash|bump|ouch/i;
 
+function DisciplineHudIcon({
+  discipline,
+  className = 'w-4 h-4',
+}: {
+  discipline: PlayableDisciplineId;
+  className?: string;
+}) {
+  switch (discipline) {
+    case 'river-rush':
+      return <Waves className={className} />;
+    case '20000-leaks':
+      return <Droplets className={className} />;
+    case 'rallyball':
+      return <Zap className={className} />;
+    case 'space-pop':
+      return <Sparkles className={className} />;
+    default:
+      return <Mountain className={className} />;
+  }
+}
+
+const PROGRESS_GRADIENTS: Record<PlayableDisciplineId, string> = {
+  'reflex-ridge': 'from-[#ffc82c] via-[#f05a28] to-[#ffe36e]',
+  'river-rush': 'from-[#52ccff] via-[#1aa7ec] to-[#43db74]',
+  '20000-leaks': 'from-[#38bdf8] via-[#2563eb] to-[#2dd4bf]',
+  rallyball: 'from-[#fb7185] via-[#f97316] to-[#facc15]',
+  'space-pop': 'from-[#c084fc] via-[#e879f9] to-[#38bdf8]',
+};
+
+const RESUME_LABELS: Record<PlayableDisciplineId, string> = {
+  'reflex-ridge': 'WEITERFAHREN',
+  'river-rush': 'WEITERRAFTEN',
+  '20000-leaks': 'WEITERABDICHTEN',
+  rallyball: 'WEITERSPIELEN',
+  'space-pop': 'WEITERSCHWEBEN',
+};
+
 export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
   hud,
   discipline,
   difficulty,
+  playerMode = 1,
   showPiP,
   onTogglePiP,
   onTogglePause,
@@ -60,6 +102,8 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
     discipline ?? hud.discipline ?? 'reflex-ridge';
   const info = getDisciplineInfo(activeDiscipline);
   const isRiver = activeDiscipline === 'river-rush';
+  const isLeaks = activeDiscipline === '20000-leaks';
+  const isRunner = activeDiscipline === 'reflex-ridge' || activeDiscipline === 'river-rush';
   const isEndless = difficulty === 'endless';
 
   // Fullscreen toggle state + auto-dismissing iOS tip toast
@@ -83,7 +127,6 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
   const handleToggleFullscreen = () => {
     soundEngine.unlock();
     soundEngine.playSelect();
-    // Synchronous invocation inside click handler so browsers accept user gesture
     void toggleFullscreen().then((res) => {
       setFullscreenActive(res.active);
       if (res.message && (!res.ok || res.unsupported)) {
@@ -146,20 +189,26 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
     Math.max(hud.hitFlash ?? 0, localHitPulse)
   );
 
-  // Filter out any hit/damage text callouts — obstacle damage is conveyed via red vignette + shake + SFX only
+  // Filter out any hit/damage text callouts — damage is conveyed via red vignette + shake + SFX only
   const positiveCallouts = hud.callouts.filter(
     (c) => !HIT_TEXT_PATTERN.test(c.text)
   );
 
-  const progressGradient = isRiver
-    ? 'from-[#52ccff] via-[#1aa7ec] to-[#43db74]'
-    : 'from-[#ffc82c] via-[#f05a28] to-[#ffe36e]';
+  const progressGradient = PROGRESS_GRADIENTS[activeDiscipline];
+  const metricLabel =
+    activeDiscipline === '20000-leaks'
+      ? 'Lecks'
+      : activeDiscipline === 'rallyball'
+        ? 'Blöcke'
+        : activeDiscipline === 'space-pop'
+          ? 'Blasen'
+          : 'Pins';
 
   return (
     <>
-      {/* Realistic Refractive Dripping Water Droplets on Camera Lens (River Rush) */}
+      {/* Realistic Refractive Dripping Water Droplets on Camera Lens (River Rush & 1000 Lecks) */}
       <CameraLensOverlay
-        active={isRiver}
+        active={isRiver || isLeaks}
         splashNonce={hud.lensSplashNonce ?? 0}
         splashIntensity={hud.lensSplashIntensity ?? 0}
         sprayRate={hud.lensSprayRate ?? 0}
@@ -210,45 +259,70 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
               )}
             </div>
 
-            {/* Speed & Boost Badge */}
-            <div
-              className={`hidden sm:flex flex-col px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border-[3px] border-b-[5px] shadow-xl transition ${
-                hud.boostActive
-                  ? isRiver
-                    ? 'bg-gradient-to-b from-[#52ccff] to-[#0b6fb8] border-[#05355b] scale-105'
-                    : 'bg-gradient-to-b from-[#ffe36e] to-[#e88c14] border-[#6b3402] scale-105'
-                  : 'adv-wood-panel'
-              }`}
-            >
+            {/* Speed & Boost Badge (for runners) or Combo/Coop Badge */}
+            {isRunner ? (
               <div
-                className={`flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-widest ${
-                  hud.boostActive && !isRiver
-                    ? 'text-[#3b200c]'
-                    : 'text-[#ffe36e]'
-                }`}
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>
-                  {hud.boostActive
+                className={`hidden sm:flex flex-col px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border-[3px] border-b-[5px] shadow-xl transition ${
+                  hud.boostActive
                     ? isRiver
-                      ? 'STROM-BOOST!'
-                      : 'BOOST!'
-                    : 'Tempo'}
-                </span>
-              </div>
-              <div
-                className={`font-display text-xl sm:text-2xl leading-none mt-0.5 sm:mt-1 ${
-                  hud.boostActive && !isRiver
-                    ? 'text-[#3b200c]'
-                    : 'text-[#fff8e6]'
+                      ? 'bg-gradient-to-b from-[#52ccff] to-[#0b6fb8] border-[#05355b] scale-105'
+                      : 'bg-gradient-to-b from-[#ffe36e] to-[#e88c14] border-[#6b3402] scale-105'
+                    : 'adv-wood-panel'
                 }`}
               >
-                {hud.speedKmh}{' '}
-                <span className="text-xs font-sans font-extrabold opacity-80">
-                  km/h
-                </span>
+                <div
+                  className={`flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-widest ${
+                    hud.boostActive && !isRiver
+                      ? 'text-[#3b200c]'
+                      : 'text-[#ffe36e]'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>
+                    {hud.boostActive
+                      ? isRiver
+                        ? 'STROM-BOOST!'
+                        : 'BOOST!'
+                      : 'Tempo'}
+                  </span>
+                </div>
+                <div
+                  className={`font-display text-xl sm:text-2xl leading-none mt-0.5 sm:mt-1 ${
+                    hud.boostActive && !isRiver
+                      ? 'text-[#3b200c]'
+                      : 'text-[#fff8e6]'
+                  }`}
+                >
+                  {hud.speedKmh}{' '}
+                  <span className="text-xs font-sans font-extrabold opacity-80">
+                    km/h
+                  </span>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="hidden sm:flex flex-col px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl adv-wood-panel">
+                <div className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-widest text-[#ffe36e]">
+                  <DisciplineHudIcon
+                    discipline={activeDiscipline}
+                    className="w-3.5 h-3.5"
+                  />
+                  <span>{info.title}</span>
+                </div>
+                <div className="font-display text-lg sm:text-xl text-[#fff8e6] leading-none mt-1">
+                  {hud.dodged}{' '}
+                  <span className="text-xs font-sans font-extrabold opacity-80">
+                    {isLeaks ? 'gestopft' : 'Treffer'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {playerMode === 2 && isRiver && (
+              <div className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-gradient-to-b from-[#43db74] to-[#15803d] border-[3px] border-[#0c5425] text-white font-display text-sm shadow-lg">
+                <Users className="w-4 h-4" />
+                <span>2P COOP-FLOSS</span>
+              </div>
+            )}
           </div>
 
           {/* Center: Wooden-Framed Progress Track + Optional Status Pill */}
@@ -264,26 +338,25 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
                   />
                 </div>
                 <div className="px-3 py-0.5 rounded-full bg-[#522b11]/90 border-2 border-[#3a1c08] flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#fff8e6] shadow">
-                  {isRiver ? (
-                    <Waves className="w-3.5 h-3.5 text-[#7ed6ff]" />
-                  ) : (
-                    <Mountain className="w-3.5 h-3.5 text-[#ffe36e]" />
-                  )}
+                  <DisciplineHudIcon
+                    discipline={activeDiscipline}
+                    className="w-3.5 h-3.5 text-[#ffe36e]"
+                  />
                   <span>
-                    {hud.distanceMeters} m •{' '}
+                    {isRunner ? `${hud.distanceMeters} m • ` : `${info.title} • `}
                     {Math.min(100, Math.max(0, Math.round(hud.progress * 100)))}%
                   </span>
                 </div>
               </>
             ) : (
               <div className="px-4 py-1 rounded-full bg-[#522b11]/90 border-2 border-[#3a1c08] text-xs font-extrabold uppercase tracking-wider text-[#fff8e6] flex items-center gap-2 shadow">
-                {isRiver ? (
-                  <Waves className="w-3.5 h-3.5 text-[#7ed6ff]" />
-                ) : (
-                  <Mountain className="w-3.5 h-3.5 text-[#ffe36e]" />
-                )}
+                <DisciplineHudIcon
+                  discipline={activeDiscipline}
+                  className="w-3.5 h-3.5 text-[#ffe36e]"
+                />
                 <span>
-                  {info.title} • {hud.distanceMeters} m
+                  {info.title}
+                  {isRunner ? ` • ${hud.distanceMeters} m` : ' • ENDLOS'}
                 </span>
               </div>
             )}
@@ -301,7 +374,9 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
             <div className="rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 bg-gradient-to-b from-[#ffe36e] via-[#ffc82c] to-[#e88c14] border-[3px] border-[#6b3402] border-b-[5px] sm:border-b-[6px] shadow-xl text-right">
               <div className="flex items-center justify-end gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-[#522b11]">
                 <Coins className="w-3.5 h-3.5 text-[#7a441f]" />
-                <span>{hud.coins} Pins</span>
+                <span>
+                  {hud.coins} {metricLabel}
+                </span>
                 {hud.combo > 1 && (
                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#f05a28] border border-[#5e1502] text-white font-black shadow-sm">
                     <Flame className="w-3 h-3" />
@@ -397,19 +472,55 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
         {/* Bottom Bar: Compact Wooden Controls Strip + Optional PiP */}
         <div className="flex items-end justify-between gap-3">
           <div className="px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-xl bg-[#522b11]/85 border-2 border-[#3a1c08] text-[10px] sm:text-xs font-bold text-[#fff8e6] flex flex-wrap items-center gap-2 shadow-lg">
-            {isRiver ? (
+            {activeDiscipline === 'river-rush' ? (
               <>
                 <span>
                   <strong className="text-[#7ed6ff]">Lehnen:</strong> Steuern
                 </span>
                 <span>•</span>
                 <span>
-                  <strong className="text-[#ffe36e]">Springen:</strong> Rampen
-                  &amp; Felsen
+                  <strong className="text-[#ffe36e]">Springen / Hände hoch:</strong>{' '}
+                  Rampen &amp; Felsen
                 </span>
                 <span>•</span>
                 <span>
                   <strong className="text-[#ff8552]">Ducken:</strong> Brücken
+                </span>
+              </>
+            ) : activeDiscipline === '20000-leaks' ? (
+              <>
+                <span>
+                  <strong className="text-[#7ed6ff]">Hände, Füße &amp; Kopf:</strong>{' '}
+                  Lecks abdichten!
+                </span>
+                <span>•</span>
+                <span>
+                  <strong className="text-[#ffe36e]">Halten:</strong> 0,5s bis grün
+                </span>
+              </>
+            ) : activeDiscipline === 'rallyball' ? (
+              <>
+                <span>
+                  <strong className="text-[#fb7185]">Hände, Füße &amp; Kopf:</strong>{' '}
+                  Bälle zurückschlagen
+                </span>
+                <span>•</span>
+                <span>
+                  <strong className="text-[#ffe36e]">Blöcke:</strong> Multi-Ball auslösen!
+                </span>
+              </>
+            ) : activeDiscipline === 'space-pop' ? (
+              <>
+                <span>
+                  <strong className="text-[#c084fc]">Arme flattern:</strong> Aufsteigen
+                </span>
+                <span>•</span>
+                <span>
+                  <strong className="text-[#7ed6ff]">Arme ausbreiten:</strong> Schweben
+                </span>
+                <span>•</span>
+                <span>
+                  <strong className="text-[#ffe36e]">Blasen:</strong> Berühren!
                 </span>
               </>
             ) : (
@@ -419,7 +530,7 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
                 </span>
                 <span>•</span>
                 <span>
-                  <strong className="text-[#7ed6ff]">Blau:</strong> Springen
+                  <strong className="text-[#7ed6ff]">Blau:</strong> Springen / Hände hoch
                 </span>
                 <span>•</span>
                 <span>
@@ -432,7 +543,7 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
             </span>
           </div>
 
-          <CameraPiP visible={showPiP} size="sm" />
+          <CameraPiP visible={showPiP} size="sm" playerMode={playerMode} />
         </div>
 
         {/* Carved Wooden Pause Signboard Modal (supports Gesture Cursor + Touch!) */}
@@ -441,11 +552,10 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
             <div className="adv-wood-panel rounded-3xl p-5 sm:p-8 max-w-md w-full text-center space-y-4 sm:space-y-6">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-[#ffe36e]">
-                  {isRiver ? (
-                    <Waves className="w-4 h-4" />
-                  ) : (
-                    <Mountain className="w-4 h-4" />
-                  )}
+                  <DisciplineHudIcon
+                    discipline={activeDiscipline}
+                    className="w-4 h-4"
+                  />
                   <span>
                     {info.title} • {DIFFICULTY_LABELS[difficulty]}
                   </span>
@@ -462,7 +572,7 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
                   className="adv-btn adv-btn-emerald w-full py-3 sm:py-4 text-lg sm:text-xl"
                 >
                   <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-white" />
-                  <span>{isRiver ? 'WEITERRAFTEN' : 'WEITERFAHREN'}</span>
+                  <span>{RESUME_LABELS[activeDiscipline]}</span>
                 </button>
 
                 <button

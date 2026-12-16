@@ -8,21 +8,29 @@ import {
   type HighscoreMap,
   type HudSnapshot,
   type PlayableDisciplineId,
+  type PlayerMode,
   type RunResult,
   type TrackDifficulty,
 } from './types/game';
 import { soundEngine } from './audio/SoundEngine';
 import { poseEngine } from './tracking/PoseEngine';
 import { highlightEngine } from './photos/HighlightEngine';
-import type { MiniGameScene } from './three/MiniGameScene';
+import type { MiniGameScene, MiniGameSceneOptions } from './three/MiniGameScene';
 import { ReflexRidgeScene } from './three/ReflexRidgeScene';
 import { RiverRushScene } from './three/RiverRushScene';
+import { ThousandLeaksScene } from './three/ThousandLeaksScene';
+import { RallyBallScene } from './three/RallyBallScene';
+import { SpacePopScene } from './three/SpacePopScene';
 import { MenuBackdrop3D } from './components/MenuBackdrop3D';
 import { GestureCursor } from './components/GestureCursor';
 import { LandingScreen } from './components/LandingScreen';
 import { CalibrationScreen } from './components/CalibrationScreen';
 import { HubMenu } from './components/HubMenu';
 import { ReflexRidgeHUD } from './components/ReflexRidgeHUD';
+import {
+  SplitscreenArena,
+  type SplitscreenDisciplineId,
+} from './components/SplitscreenArena';
 import { SummaryScreen } from './components/SummaryScreen';
 import { LandscapeFullscreenGate } from './components/LandscapeFullscreenGate';
 import {
@@ -58,12 +66,34 @@ function createInitialHud(discipline: PlayableDisciplineId): HudSnapshot {
   };
 }
 
+function createSingleScene(
+  discipline: PlayableDisciplineId,
+  options: MiniGameSceneOptions
+): MiniGameScene {
+  switch (discipline) {
+    case 'river-rush':
+      return new RiverRushScene(options);
+    case '20000-leaks':
+      return new ThousandLeaksScene(options);
+    case 'rallyball':
+      return new RallyBallScene(options);
+    case 'space-pop':
+      return new SpacePopScene(options);
+    default:
+      return new ReflexRidgeScene(options);
+  }
+}
+
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<GameScreen>('landing');
   const [selectedDiscipline, setSelectedDiscipline] =
     useState<PlayableDisciplineId>('reflex-ridge');
+  const [playerMode, setPlayerMode] = useState<PlayerMode>(1);
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarPreset>(
     AVATAR_PRESETS[0]
+  );
+  const [selectedAvatar2, setSelectedAvatar2] = useState<AvatarPreset>(
+    AVATAR_PRESETS[1]
   );
   const [difficulty, setDifficulty] = useState<TrackDifficulty>('basic');
   const [highscores, setHighscores] = useState<HighscoreMap>(loadAllHighscores);
@@ -72,6 +102,7 @@ export const App: React.FC = () => {
   const [hud, setHud] = useState<HudSnapshot>(() =>
     createInitialHud('reflex-ridge')
   );
+  const [splitPaused, setSplitPaused] = useState(false);
   const [runResult, setRunResult] = useState<RunResult | null>(null);
   const [runNonce, setRunNonce] = useState(0);
 
@@ -81,6 +112,16 @@ export const App: React.FC = () => {
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<MiniGameScene | null>(null);
+
+  const isSplitscreenPlay =
+    screen === 'playing' &&
+    playerMode === 2 &&
+    selectedDiscipline !== 'river-rush';
+
+  // Sync 1P / 2P tracking mode with PoseEngine
+  useEffect(() => {
+    poseEngine.setPlayerMode?.(playerMode);
+  }, [playerMode]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -95,12 +136,13 @@ export const App: React.FC = () => {
       const normalized: RunResult = {
         ...result,
         discipline: result.discipline ?? selectedDiscipline,
+        playerMode: result.playerMode ?? playerMode,
       };
       setRunResult(normalized);
       setHighscores(loadAllHighscores());
       setScreen('summary');
     },
-    [selectedDiscipline]
+    [selectedDiscipline, playerMode]
   );
 
   const launchDisciplineNow = useCallback(
@@ -111,6 +153,7 @@ export const App: React.FC = () => {
       }
       poseEngine.resetTouchLane();
       setPendingStart(false);
+      setSplitPaused(false);
       setHud(createInitialHud(target));
       setRunNonce((n) => n + 1);
       setScreen('playing');
@@ -118,11 +161,6 @@ export const App: React.FC = () => {
     [selectedDiscipline]
   );
 
-  /**
-   * Called when user picks Reflex Ridge / River Rush or "Nochmal spielen".
-   * - If already landscape: enters fullscreen immediately on this tap and starts!
-   * - If portrait: shows the "Rotate to Landscape" gate, then enters fullscreen and starts!
-   */
   const requestStartDiscipline = useCallback(
     (disciplineOverride?: PlayableDisciplineId) => {
       const target = disciplineOverride ?? selectedDiscipline;
@@ -164,25 +202,28 @@ export const App: React.FC = () => {
     };
   }, [screen]);
 
-  // Mount & cleanly dispose the active 3D mini-game scene when playing
+  // Mount & cleanly dispose single-canvas 3D scene (1P all 5 games OR 2P River Rush Coop Boat!)
   useEffect(() => {
-    if (screen !== 'playing' || !canvasContainerRef.current) return;
+    if (screen !== 'playing' || isSplitscreenPlay || !canvasContainerRef.current) {
+      return;
+    }
 
     const container = canvasContainerRef.current;
     highlightEngine.setDiscipline(selectedDiscipline);
-    const options = {
+
+    const options: MiniGameSceneOptions = {
       container,
       avatarPreset: selectedAvatar,
+      avatarPreset2: selectedAvatar2,
       difficulty,
+      playerIndex: 0,
+      playerMode,
+      isSplitscreen: false,
       onHudUpdate: (snapshot: HudSnapshot) => setHud(snapshot),
       onFinish: handleFinishRun,
     };
 
-    const scene: MiniGameScene =
-      selectedDiscipline === 'river-rush'
-        ? new RiverRushScene(options)
-        : new ReflexRidgeScene(options);
-
+    const scene = createSingleScene(selectedDiscipline, options);
     sceneRef.current = scene;
 
     return () => {
@@ -192,8 +233,11 @@ export const App: React.FC = () => {
     };
   }, [
     screen,
+    isSplitscreenPlay,
     selectedDiscipline,
     selectedAvatar,
+    selectedAvatar2,
+    playerMode,
     difficulty,
     runNonce,
     handleFinishRun,
@@ -205,13 +249,20 @@ export const App: React.FC = () => {
     setScreen('hub');
   }, []);
 
+  const handleRestart = useCallback(() => {
+    soundEngine.stopMusic();
+    setSplitPaused(false);
+    setHud(createInitialHud(selectedDiscipline));
+    setRunNonce((n) => n + 1);
+  }, [selectedDiscipline]);
+
   // Enable gesture hand cursor on menus & pause overlay (disabled while rotate gate is up)
   const gestureCursorEnabled =
     !pendingStart &&
     !isPortraitDuringPlay &&
     (screen === 'hub' ||
       screen === 'summary' ||
-      (screen === 'playing' && hud.paused));
+      (screen === 'playing' && (hud.paused || splitPaused)));
 
   const activeDisciplineInfo = getDisciplineInfo(selectedDiscipline);
 
@@ -222,7 +273,9 @@ export const App: React.FC = () => {
         <MenuBackdrop3D
           mode={screen}
           avatarPreset={selectedAvatar}
-          selectedDiscipline={selectedDiscipline}
+          selectedDiscipline={
+            selectedDiscipline === 'river-rush' ? 'river-rush' : 'reflex-ridge'
+          }
           celebrating={screen === 'summary'}
         />
       )}
@@ -254,6 +307,7 @@ export const App: React.FC = () => {
 
       {screen === 'calibration' && (
         <CalibrationScreen
+          playerMode={playerMode}
           onComplete={() => setScreen('hub')}
           onBack={() => setScreen('landing')}
         />
@@ -263,8 +317,12 @@ export const App: React.FC = () => {
         <HubMenu
           selectedDiscipline={selectedDiscipline}
           onSelectDiscipline={setSelectedDiscipline}
+          playerMode={playerMode}
+          onSelectPlayerMode={setPlayerMode}
           selectedAvatar={selectedAvatar}
           onSelectAvatar={setSelectedAvatar}
+          selectedAvatar2={selectedAvatar2}
+          onSelectAvatar2={setSelectedAvatar2}
           difficulty={difficulty}
           onSelectDifficulty={setDifficulty}
           highscores={highscores}
@@ -275,34 +333,47 @@ export const App: React.FC = () => {
         />
       )}
 
-      {screen === 'playing' && (
-        <div className="relative z-10 w-full h-full">
-          <div ref={canvasContainerRef} className="w-full h-full" />
-          <ReflexRidgeHUD
-            hud={hud}
-            discipline={selectedDiscipline}
+      {screen === 'playing' &&
+        (isSplitscreenPlay ? (
+          <SplitscreenArena
+            discipline={selectedDiscipline as SplitscreenDisciplineId}
             difficulty={difficulty}
+            avatar1={selectedAvatar}
+            avatar2={selectedAvatar2}
+            runNonce={runNonce}
             showPiP={showPiP}
             onTogglePiP={() => setShowPiP((v) => !v)}
-            onTogglePause={() => {
-              if (sceneRef.current) {
-                sceneRef.current.setPaused(!sceneRef.current.isPaused());
-              }
-            }}
-            onRestart={() => {
-              soundEngine.stopMusic();
-              setHud(createInitialHud(selectedDiscipline));
-              setRunNonce((n) => n + 1);
-            }}
+            onRestart={handleRestart}
             onExitToHub={handleExitToHub}
+            onFinish={handleFinishRun}
+            onPausedChange={setSplitPaused}
           />
-        </div>
-      )}
+        ) : (
+          <div className="relative z-10 w-full h-full">
+            <div ref={canvasContainerRef} className="w-full h-full" />
+            <ReflexRidgeHUD
+              hud={hud}
+              discipline={selectedDiscipline}
+              difficulty={difficulty}
+              playerMode={playerMode}
+              showPiP={showPiP}
+              onTogglePiP={() => setShowPiP((v) => !v)}
+              onTogglePause={() => {
+                if (sceneRef.current) {
+                  sceneRef.current.setPaused(!sceneRef.current.isPaused());
+                }
+              }}
+              onRestart={handleRestart}
+              onExitToHub={handleExitToHub}
+            />
+          </div>
+        ))}
 
       {screen === 'summary' && runResult && (
         <SummaryScreen
           result={runResult}
           discipline={runResult.discipline ?? selectedDiscipline}
+          player1Avatar={selectedAvatar}
           onPlayAgain={() =>
             requestStartDiscipline(runResult.discipline ?? selectedDiscipline)
           }

@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import type {
+  AvatarPreset,
   HudSnapshot,
   PlayableDisciplineId,
+  PlayerMode,
+  PlayerSlot,
+  PoseState,
   RunResult,
   TrackDifficulty,
   WaterfallPhase,
 } from '../types/game';
-import { DIFFICULTY_SKY_MOOD, saveHighscore } from '../types/game';
+import { AVATAR_PRESETS, DIFFICULTY_SKY_MOOD, saveHighscore } from '../types/game';
 import {
   computeMedalFromThresholds,
   FAIR_DIFFICULTY_TUNING,
@@ -117,10 +121,16 @@ export class RiverRushScene implements MiniGameScene {
   private terrain: CanyonTerrain;
   private foliage: FoliageField;
   private avatar: AvatarRig;
+  private avatar2: AvatarRig | null = null;
   private raftGroup: THREE.Group;
   private raftGlowStrip!: THREE.Mesh;
 
   private difficulty: TrackDifficulty;
+  private playerIndex: PlayerSlot;
+  private playerMode: PlayerMode;
+  private isSplitscreen: boolean;
+  private avatarPreset1: AvatarPreset;
+  private avatarPreset2: AvatarPreset;
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onFinish: (result: RunResult) => void;
 
@@ -197,6 +207,8 @@ export class RiverRushScene implements MiniGameScene {
   private readonly tmpColor = new THREE.Color();
   private readonly leftHandWorld = new THREE.Vector3();
   private readonly rightHandWorld = new THREE.Vector3();
+  private readonly p2LeftHandWorld = new THREE.Vector3();
+  private readonly p2RightHandWorld = new THREE.Vector3();
 
   // Runtime lifecycle
   private rafId: number | null = null;
@@ -251,6 +263,13 @@ export class RiverRushScene implements MiniGameScene {
   private raftRoll = 0;
   private raftPitch = 0;
   private wasJumping = false;
+  private wasJumpingP2 = false;
+  private p1JumpAt = -999;
+  private p2JumpAt = -999;
+  private coopSyncTimer = 0;
+  private coopConflictTimer = 0;
+  private yawConflict = 0;
+  private coopRollBias = 0;
   private bowSprayAccum = 0;
   private boostTrailAccum = 0;
   private verticalWindAccum = 0;
@@ -272,6 +291,11 @@ export class RiverRushScene implements MiniGameScene {
   constructor(options: MiniGameSceneOptions) {
     this.container = options.container;
     this.difficulty = options.difficulty;
+    this.playerIndex = options.playerIndex ?? 0;
+    this.playerMode = options.playerMode ?? 1;
+    this.isSplitscreen = Boolean(options.isSplitscreen);
+    this.avatarPreset1 = options.avatarPreset;
+    this.avatarPreset2 = options.avatarPreset2 ?? AVATAR_PRESETS[1];
     this.onHudUpdate = options.onHudUpdate;
     this.onFinish = options.onFinish;
     this.speed = FAIR_DIFFICULTY_TUNING[this.difficulty].baseSpeed;
@@ -285,16 +309,20 @@ export class RiverRushScene implements MiniGameScene {
       antialias: false,
       powerPreference: 'high-performance',
     });
+    if (this.isSplitscreen) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    }
     this.renderer.setSize(width, height);
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.15, 320);
+    const baseFov = this.isSplitscreen ? 66 : this.playerMode === 2 ? 64 : 62;
+    this.camera = new THREE.PerspectiveCamera(baseFov, width / height, 0.15, 320);
     this.actionCamera = new ActionCameraRig(this.camera, {
-      baseFov: 62,
+      baseFov,
       boostFovDelta: 9.0,
-      followOffset: new THREE.Vector3(0, 3.45, 6.65),
+      followOffset: new THREE.Vector3(0, 3.45, this.playerMode === 2 ? 7.05 : 6.65),
       lookOffset: new THREE.Vector3(0, 1.32, -18),
       springStiffness: 9.5,
       bankFactor: 0.075,
@@ -374,13 +402,23 @@ export class RiverRushScene implements MiniGameScene {
     // Pooled spray & spark particles
     this.buildParticlePools();
 
-    // Expedition PBR Raft + Hero 3D Avatar inside
+    // Expedition PBR Raft + Hero 3D Avatar(s) inside (2P Coop mounts BOTH P1 & P2 in ONE raft!)
     this.raftGroup = this.buildRaft();
     this.scene.add(this.raftGroup);
 
     this.avatar = new AvatarRig(options.avatarPreset, 0.82);
     this.avatar.setMode('raft');
+    if (this.playerMode === 2 || this.isSplitscreen) {
+      this.avatar.setPlayerBadge?.(this.playerIndex);
+    }
     this.raftGroup.add(this.avatar.group);
+
+    if (this.playerMode === 2) {
+      this.avatar2 = new AvatarRig(this.avatarPreset2, 0.82);
+      this.avatar2.setMode('raft');
+      this.avatar2.setPlayerBadge?.(1);
+      this.raftGroup.add(this.avatar2.group);
+    }
 
     // Pre-populate initial river waves
     const interval = FAIR_DIFFICULTY_TUNING[this.difficulty].spawnIntervalZ;
@@ -714,6 +752,12 @@ export class RiverRushScene implements MiniGameScene {
 
   private buildRaft(): THREE.Group {
     const group = new THREE.Group();
+    const hullGroup = new THREE.Group();
+    if (this.playerMode === 2) {
+      // Wider 2-Player Coop Expedition Raft (keeps avatars inside at unstretched 1:1 scale!)
+      hullGroup.scale.set(1.24, 1.0, 1.06);
+    }
+    group.add(hullGroup);
 
     const hullMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -820,7 +864,7 @@ export class RiverRushScene implements MiniGameScene {
       shaft.position.set(side * 1.18, 0.44, -0.05);
       const blade = new THREE.Mesh(bladeGeo, accentLimeMat);
       blade.position.set(side * 1.18, 0.44, -0.96);
-      group.add(shaft, blade);
+      hullGroup.add(shaft, blade);
     }
 
     const glowGeo = this.trackGeo(new THREE.BoxGeometry(1.05, 0.09, 0.14));
@@ -835,7 +879,7 @@ export class RiverRushScene implements MiniGameScene {
     this.raftGlowStrip = new THREE.Mesh(glowGeo, glowMat);
     this.raftGlowStrip.position.set(0, 0.56, -1.45);
 
-    group.add(
+    hullGroup.add(
       leftPontoon,
       rightPontoon,
       bowTube,
@@ -1415,11 +1459,12 @@ export class RiverRushScene implements MiniGameScene {
       this.fpsCheckAt = now;
     }
 
-    const pose = poseEngine.getState();
+    const pose = poseEngine.getPlayerPose(this.playerIndex);
+    const pose2 = this.playerMode === 2 ? poseEngine.getPlayerPose(1) : null;
 
     // Pause gesture detection
     if (!this.paused && !this.finished && this.countdownTimer <= 0) {
-      if (pose.pauseGestureActive) {
+      if (pose.pauseGestureActive || Boolean(pose2?.pauseGestureActive)) {
         this.pauseHoldMs += dt * 1000;
         if (this.pauseHoldMs > 950) {
           this.pauseHoldMs = 0;
@@ -1478,9 +1523,7 @@ export class RiverRushScene implements MiniGameScene {
       this.sideWaterfalls[i].curtain.update(dt, this.paused ? 0 : 10.5);
     }
 
-    // Keep hero avatar responsive inside raft + wind-driven scarf
-    this.avatar.updateFromPose(pose, pose.leanX * 0.12, 0.08, dt);
-    this.avatar.setTilt(this.raftRoll * 0.45, this.raftPitch * 0.35);
+    // Keep hero avatar(s) responsive inside raft + wind-driven scarf
     const windNorm = this.paused
       ? 0.15
       : Math.min(
@@ -1489,7 +1532,19 @@ export class RiverRushScene implements MiniGameScene {
             (this.boostTimer > 0 ? 0.4 : 0) +
             (this.raftAirborne ? 0.35 : 0)
         );
-    this.avatar.setWindSpeed(windNorm);
+    if (this.playerMode === 2 && this.avatar2 && pose2) {
+      this.avatar.updateFromPose(pose, -0.46 + pose.leanX * 0.08, 0.08, dt);
+      this.avatar.setTilt(this.raftRoll * 0.45, this.raftPitch * 0.35);
+      this.avatar.setWindSpeed(windNorm);
+
+      this.avatar2.updateFromPose(pose2, 0.46 + pose2.leanX * 0.08, 0.08, dt);
+      this.avatar2.setTilt(this.raftRoll * 0.45, this.raftPitch * 0.35);
+      this.avatar2.setWindSpeed(windNorm);
+    } else {
+      this.avatar.updateFromPose(pose, pose.leanX * 0.12, 0.08, dt);
+      this.avatar.setTilt(this.raftRoll * 0.45, this.raftPitch * 0.35);
+      this.avatar.setWindSpeed(windNorm);
+    }
 
     // Update post-processing boost effect
     const boostEffect =
@@ -1502,11 +1557,13 @@ export class RiverRushScene implements MiniGameScene {
 
     // Action-movie camera rig (spring lag, handheld shake, banking, FOV pump & abyss tilt!)
     const curvePreviewX = this.getRiverOffsetX(-20) * 0.24;
+    const camLean =
+      this.playerMode === 2 && pose2 ? (pose.leanX + pose2.leanX) * 0.5 : pose.leanX;
     this.actionCamera.update(dt, {
       targetX: this.raftLaneX * 0.58 + curvePreviewX * 0.35,
       targetY: this.raftY,
       targetZ: this.raftZ,
-      leanX: pose.leanX,
+      leanX: camLean,
       speedNorm: this.paused ? 0 : this.speed / 16,
       boostIntensity: boostEffect,
       airborneY: this.raftAirborne && !this.inWaterfallDrop ? Math.max(0, this.raftY) : 0,
@@ -1523,7 +1580,8 @@ export class RiverRushScene implements MiniGameScene {
 
   private updateSimulation(dt: number, now: number): void {
     const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
-    const pose = poseEngine.getState();
+    const pose = poseEngine.getPlayerPose(this.playerIndex);
+    const pose2: PoseState | null = this.playerMode === 2 ? poseEngine.getPlayerPose(1) : null;
 
     // Countdown before launch
     if (this.countdownTimer > 0) {
@@ -1550,6 +1608,8 @@ export class RiverRushScene implements MiniGameScene {
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.coopSyncTimer > 0) this.coopSyncTimer = Math.max(0, this.coopSyncTimer - dt);
+    if (this.coopConflictTimer > 0) this.coopConflictTimer = Math.max(0, this.coopConflictTimer - dt);
     if (this.waterfallSplashTimer > 0) {
       this.waterfallSplashTimer = Math.max(0, this.waterfallSplashTimer - dt);
       if (this.waterfallSplashTimer === 0 && !this.inWaterfallDrop) {
@@ -1561,18 +1621,56 @@ export class RiverRushScene implements MiniGameScene {
       if (this.statusLabelTimer <= 0) this.statusLabel = undefined;
     }
 
+    // 2P Coop Synchronization Boat Physics (Sync Bonus vs Torque Conflict vs One-Sided Lean!)
+    let effectiveLean = pose.leanX;
+    let coopSpeedDelta = 0;
+    let targetYawConflict = 0;
+    let targetCoopRollBias = 0;
+
+    if (this.playerMode === 2 && pose2) {
+      const leanProd = pose.leanX * pose2.leanX;
+      if (leanProd > 0.08) {
+        // Synchrones Lehnen: full crisp steering + speed bonus + SYNC!
+        effectiveLean = (pose.leanX + pose2.leanX) * 0.5;
+        coopSpeedDelta = 1.8;
+        this.coopSyncTimer = 0.45;
+        if (!this.inWaterfallDrop && this.statusLabelTimer <= 0.15) {
+          this.setStatus('SYNC!', 0.55);
+        }
+      } else if (leanProd < -0.1) {
+        // Gegensätzliches Lehnen: torque conflict! Wobble, minimal steering, speed drag!
+        effectiveLean = (pose.leanX + pose2.leanX) * 0.15;
+        coopSpeedDelta = -3.2;
+        targetYawConflict = (pose.leanX - pose2.leanX) * 0.24 + Math.sin(now * 0.018) * 0.08;
+        this.coopConflictTimer = 0.55;
+        if (!this.inWaterfallDrop) {
+          this.setStatus('ZUSAMMEN LEHNEN!', 0.75);
+        }
+      } else {
+        // Only one player leans (or both neutral): half steering + one-sided roll tilt
+        effectiveLean = (pose.leanX + pose2.leanX) * 0.5;
+        targetCoopRollBias = (pose.leanX + pose2.leanX) * 0.14;
+      }
+    }
+
+    this.yawConflict += (targetYawConflict - this.yawConflict) * Math.min(1, dt * 8);
+    this.coopRollBias += (targetCoopRollBias - this.coopRollBias) * Math.min(1, dt * 8);
+
     // Fair body-tracking speed progression
     const progressRatio =
       this.difficulty === 'endless'
         ? Math.min(1, this.elapsedPlay / 140)
         : Math.min(1, this.elapsedPlay / cfg.durationSec);
 
-    const targetSpeed =
+    const targetSpeed = Math.max(
+      7.5,
       cfg.baseSpeed +
-      (cfg.maxSpeed - cfg.baseSpeed) * progressRatio +
-      Math.min(4.0, this.combo * 0.35) +
-      (this.boostTimer > 0 ? 7.5 : 0) +
-      (this.inWaterfallDrop ? 5.5 : 0);
+        (cfg.maxSpeed - cfg.baseSpeed) * progressRatio +
+        Math.min(4.0, this.combo * 0.35) +
+        coopSpeedDelta +
+        (this.boostTimer > 0 ? 7.5 : 0) +
+        (this.inWaterfallDrop ? 5.5 : 0)
+    );
 
     this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 3.6);
     const dz = this.speed * dt;
@@ -1604,15 +1702,56 @@ export class RiverRushScene implements MiniGameScene {
 
     // Raft lateral steering
     const curveSlope = this.getRiverSlopeX(this.distance);
-    const targetLaneX = THREE.MathUtils.clamp(pose.leanX * (RIVER_HALF_WIDTH - 0.35), -3.9, 3.9);
+    const targetLaneX = THREE.MathUtils.clamp(
+      effectiveLean * (RIVER_HALF_WIDTH - 0.35),
+      -3.9,
+      3.9
+    );
     const prevLaneX = this.raftLaneX;
     this.raftLaneX += (targetLaneX - this.raftLaneX) * Math.min(1, dt * 8.5);
     this.raftLaneX = THREE.MathUtils.clamp(this.raftLaneX, -3.95, 3.95);
     this.raftVx = (this.raftLaneX - prevLaneX) / dt;
 
-    // Jump trigger on rising edge while on water
-    const isJumping = pose.stance === 'jumping';
-    if (isJumping && !this.wasJumping && !this.raftAirborne) {
+    // Jump trigger on rising edge (supports physical jump OR Hands-Up-Jump for P1 & P2!)
+    const p1Jumping = pose.stance === 'jumping' || Boolean(pose.handsRaisedJump);
+    const p1Edge = p1Jumping && !this.wasJumping;
+    this.wasJumping = p1Jumping;
+
+    if (this.playerMode === 2 && pose2) {
+      const p2Jumping = pose2.stance === 'jumping' || Boolean(pose2.handsRaisedJump);
+      const p2Edge = p2Jumping && !this.wasJumpingP2;
+      this.wasJumpingP2 = p2Jumping;
+
+      const tSec = now * 0.001;
+      if (p1Edge) this.p1JumpAt = tSec;
+      if (p2Edge) this.p2JumpAt = tSec;
+
+      if ((p1Edge || p2Edge) && Math.abs(this.p1JumpAt - this.p2JumpAt) <= 0.35 && !this.inWaterfallDrop) {
+        // SYNCHRONIZED MEGA-COOP-SPRUNG!
+        this.p1JumpAt = -999;
+        this.p2JumpAt = -999;
+        this.raftAirborne = true;
+        this.raftAirTime = 0;
+        this.raftVy = Math.max(this.raftVy, 10.6);
+        this.boostTimer = Math.max(this.boostTimer, 1.4);
+        this.score += 150;
+        soundEngine.playJump();
+        soundEngine.playRapidBoost();
+        this.setStatus('MEGA-COOP-SPRUNG!', 1.6);
+        this.addCallout('MEGA-COOP-SPRUNG! +150', '#bef264');
+        this.emitSplashFountain(this.raftLaneX, 0.15, 0.25, 0.95);
+        this.emitSparkBurst(this.raftLaneX, 1.2, 0, '#bef264', 18, 1.2);
+      } else if ((p1Edge || p2Edge) && !this.raftAirborne) {
+        // Single-player jump in 2P Coop: weak one-sided mini-hop (upgrades if partner joins within 350ms!)
+        this.raftAirborne = true;
+        this.raftAirTime = 0;
+        this.raftVy = 4.8;
+        this.raftRoll += p1Edge ? 0.16 : -0.16;
+        soundEngine.playJump();
+        soundEngine.playSplash(0.32);
+        this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.4);
+      }
+    } else if (p1Edge && !this.raftAirborne) {
       this.raftAirborne = true;
       this.raftAirTime = 0;
       this.raftVy = 7.4;
@@ -1620,7 +1759,6 @@ export class RiverRushScene implements MiniGameScene {
       soundEngine.playSplash(0.45);
       this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.55);
     }
-    this.wasJumping = isJumping;
 
     // Waterfall approach detection & abyss camera pitch
     let targetLookDown = 0;
@@ -1693,11 +1831,11 @@ export class RiverRushScene implements MiniGameScene {
       this.raftZ += (0 - this.raftZ) * Math.min(1, dt * 8);
     }
 
-    // Raft banking (roll) & pitch (nose dives dramatically during waterfall plunge!)
+    // Raft banking (roll), pitch & 2P yaw torque conflict
     const targetRoll = THREE.MathUtils.clamp(
-      -this.raftVx * 0.055 + curveSlope * 0.65,
-      -0.44,
-      0.44
+      -this.raftVx * 0.055 + curveSlope * 0.65 - this.coopRollBias,
+      -0.46,
+      0.46
     );
     const targetPitch = this.inWaterfallDrop
       ? THREE.MathUtils.clamp(this.raftVy * 0.055, -0.58, 0.42)
@@ -1710,10 +1848,23 @@ export class RiverRushScene implements MiniGameScene {
     this.raftPitch += (targetPitch - this.raftPitch) * Math.min(1, dt * 10);
 
     this.raftGroup.position.set(this.raftLaneX, this.raftY, this.raftZ);
-    this.raftGroup.rotation.set(this.raftPitch, -this.raftVx * 0.025, this.raftRoll);
+    this.raftGroup.rotation.set(
+      this.raftPitch,
+      -this.raftVx * 0.025 + this.yawConflict,
+      this.raftRoll
+    );
 
     const glowMat = this.raftGlowStrip.material as THREE.MeshStandardMaterial;
-    glowMat.emissiveIntensity = this.boostTimer > 0 ? 1.8 : 0.55;
+    if (this.coopConflictTimer > 0) {
+      glowMat.emissive.set('#f43f5e');
+      glowMat.emissiveIntensity = 1.4;
+    } else if (this.coopSyncTimer > 0) {
+      glowMat.emissive.set('#84cc16');
+      glowMat.emissiveIntensity = 1.6;
+    } else {
+      glowMat.emissive.set('#06b6d4');
+      glowMat.emissiveIntensity = this.boostTimer > 0 ? 1.8 : 0.55;
+    }
 
     // Continuous bow spray while on water
     if (!this.raftAirborne) {
@@ -1795,8 +1946,8 @@ export class RiverRushScene implements MiniGameScene {
       this.spawnRiverWave(this.nextSpawnZ);
     }
 
-    this.updateFeatures(dt, dz, pose);
-    this.updateCollectibles(dt, dz, pose);
+    this.updateFeatures(dt, dz, pose, pose2);
+    this.updateCollectibles(dt, dz, pose, pose2);
     this.updateParticles(dt);
 
     this.callouts = this.callouts.filter((c) => c.expiresAt > now);
@@ -1869,7 +2020,8 @@ export class RiverRushScene implements MiniGameScene {
   private updateFeatures(
     dt: number,
     dz: number,
-    pose: ReturnType<typeof poseEngine.getState>
+    pose: PoseState,
+    pose2: PoseState | null
   ): void {
     this.activeFoamView.length = 0;
 
@@ -1936,7 +2088,12 @@ export class RiverRushScene implements MiniGameScene {
             f.resolved = true;
             this.raftAirborne = true;
             this.raftAirTime = 0;
-            this.raftVy = pose.stance === 'jumping' ? 13.0 : 11.2;
+            const anyJump =
+              pose.stance === 'jumping' ||
+              Boolean(pose.handsRaisedJump) ||
+              pose2?.stance === 'jumping' ||
+              Boolean(pose2?.handsRaisedJump);
+            this.raftVy = anyJump ? 13.0 : 11.2;
             this.combo++;
             this.maxCombo = Math.max(this.maxCombo, this.combo);
             const pts = 180 + this.combo * 25;
@@ -1960,7 +2117,11 @@ export class RiverRushScene implements MiniGameScene {
           this.raftAirborne = true;
           this.raftAirTime = 0;
           this.waterfallPhase = 'drop';
-          const jumpBonus = pose.stance === 'jumping';
+          const jumpBonus =
+            pose.stance === 'jumping' ||
+            Boolean(pose.handsRaisedJump) ||
+            pose2?.stance === 'jumping' ||
+            Boolean(pose2?.handsRaisedJump);
           this.raftVy = jumpBonus ? 7.2 : 4.2;
           this.boostTimer = Math.max(this.boostTimer, 2.4);
           this.combo++;
@@ -1982,7 +2143,11 @@ export class RiverRushScene implements MiniGameScene {
           }
         } else if (f.kind === 'bridge-duck') {
           f.resolved = true;
-          if (pose.stance === 'ducking') {
+          const bothDucked =
+            this.playerMode === 2 && pose2
+              ? pose.stance === 'ducking' && pose2.stance === 'ducking'
+              : pose.stance === 'ducking';
+          if (bothDucked) {
             this.dodged++;
             this.combo++;
             this.maxCombo = Math.max(this.maxCombo, this.combo);
@@ -2053,6 +2218,7 @@ export class RiverRushScene implements MiniGameScene {
     this.pipeline.triggerHitFlash(0.95);
     this.actionCamera.addImpactKick(1.0);
     this.avatar.triggerHitReaction();
+    this.avatar2?.triggerHitReaction();
     soundEngine.playRockBump();
     soundEngine.playHit();
     this.emitSparkBurst(this.raftLaneX, this.raftY + 1.15, 0, '#fb7185', 18, 1.15);
@@ -2078,17 +2244,24 @@ export class RiverRushScene implements MiniGameScene {
   private updateCollectibles(
     dt: number,
     dz: number,
-    pose: ReturnType<typeof poseEngine.getState>
+    pose: PoseState,
+    pose2: PoseState | null
   ): void {
     this.raftGroup.updateMatrixWorld();
     this.avatar.getHandWorldPositions(this.leftHandWorld, this.rightHandWorld);
+    if (this.avatar2) {
+      this.avatar2.getHandWorldPositions(this.p2LeftHandWorld, this.p2RightHandWorld);
+    }
 
     const armsExpanded =
       pose.armsSpread ||
       (pose.leftHand.visible && pose.leftHand.y > 0.65) ||
-      (pose.rightHand.visible && pose.rightHand.y > 0.65);
+      (pose.rightHand.visible && pose.rightHand.y > 0.65) ||
+      Boolean(pose2?.armsSpread) ||
+      Boolean(pose2?.leftHand.visible && pose2.leftHand.y > 0.65) ||
+      Boolean(pose2?.rightHand.visible && pose2.rightHand.y > 0.65);
 
-    const magnetRadius = armsExpanded ? 2.65 : 1.45;
+    const magnetRadius = armsExpanded ? 2.8 : this.playerMode === 2 ? 1.75 : 1.45;
     const playerCenterY =
       (pose.stance === 'ducking' ? 0.85 : 1.35) + this.raftY;
 
@@ -2130,9 +2303,21 @@ export class RiverRushScene implements MiniGameScene {
           c.mesh.position.x - this.rightHandWorld.x,
           c.mesh.position.y - this.rightHandWorld.y
         );
+        let minDist = Math.min(bodyDist, lhDist, rhDist);
+        if (this.avatar2) {
+          const p2Lh = Math.hypot(
+            c.mesh.position.x - this.p2LeftHandWorld.x,
+            c.mesh.position.y - this.p2LeftHandWorld.y
+          );
+          const p2Rh = Math.hypot(
+            c.mesh.position.x - this.p2RightHandWorld.x,
+            c.mesh.position.y - this.p2RightHandWorld.y
+          );
+          minDist = Math.min(minDist, p2Lh, p2Rh);
+        }
         const collectRadius = c.kind === 'ring' ? magnetRadius + 0.7 : magnetRadius;
 
-        if (Math.min(bodyDist, lhDist, rhDist) < collectRadius) {
+        if (minDist < collectRadius) {
           c.collected = true;
           this.coinsCollected += c.kind === 'ring' ? 3 : 1;
           const pts =
@@ -2231,6 +2416,7 @@ export class RiverRushScene implements MiniGameScene {
     soundEngine.stopWaterAmbience();
     soundEngine.playVictory();
     this.avatar.triggerCelebrate();
+    this.avatar2?.triggerCelebrate();
     this.emitSparkBurst(this.raftLaneX, this.raftY + 2.2, 0, '#bef264', 24, 1.4);
     this.emitSparkBurst(this.raftLaneX, this.raftY + 2.0, 0, '#22d3ee', 20, 1.3);
 
@@ -2243,6 +2429,7 @@ export class RiverRushScene implements MiniGameScene {
     );
 
     const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
+    const medal = computeMedalFromThresholds(this.score, cfg.medalThresholds);
     const result: RunResult = {
       discipline: 'river-rush',
       difficulty: this.difficulty,
@@ -2252,10 +2439,26 @@ export class RiverRushScene implements MiniGameScene {
       dodged: this.dodged,
       hits: this.hits,
       distanceMeters: Math.round(this.distance),
-      medal: computeMedalFromThresholds(this.score, cfg.medalThresholds),
+      medal,
       isNewHighscore,
       previousHighscore,
       photos: highlightEngine.getPhotos(),
+      playerMode: this.playerMode,
+      ...(this.playerMode === 2
+        ? {
+            teamScore: this.score,
+            player2Avatar: this.avatarPreset2,
+            coopResult: {
+              playerMode: 2 as PlayerMode,
+              teamScore: this.score,
+              player1Score: this.score,
+              player2Score: this.score,
+              player1Avatar: this.avatarPreset1,
+              player2Avatar: this.avatarPreset2,
+              winner: 'coop' as const,
+            },
+          }
+        : {}),
     };
 
     this.emitHud();
@@ -2338,6 +2541,8 @@ export class RiverRushScene implements MiniGameScene {
     this.rockTextures.dispose();
 
     this.avatar.dispose();
+    this.avatar2?.dispose();
+    this.avatar2 = null;
     this.water.dispose();
     this.lowerWater.dispose();
     this.sky.dispose();

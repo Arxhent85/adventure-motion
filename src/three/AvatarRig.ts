@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { AvatarPreset, PoseState } from '../types/game';
+import type { AvatarPreset, PlayerSlot, PoseState } from '../types/game';
 import { LM } from '../tracking/PoseEngine';
 
 export type AvatarMode = 'rail-cart' | 'raft';
@@ -90,6 +90,9 @@ export class AvatarRig {
   private hitTimer = 0;
   private celebrateTimer = 0;
   private animTime = 0;
+  private zeroGravity = false;
+  private playerBadgeSlot: PlayerSlot | null = null;
+  private currentFlapImpulse = 0;
 
   // Body parts
   private head: THREE.Group;
@@ -118,6 +121,9 @@ export class AvatarRig {
   private rightHandSphere: THREE.Mesh;
   private leftBoot: THREE.Group;
   private rightBoot: THREE.Group;
+  private collarBadgeRing: THREE.Mesh;
+  private leftWristBadgeRing: THREE.Mesh;
+  private rightWristBadgeRing: THREE.Mesh;
 
   // Reusable scratch math objects (zero per-frame GC allocations)
   private tmpA = new THREE.Vector3();
@@ -164,6 +170,7 @@ export class AvatarRig {
   private lensMat: THREE.MeshStandardMaterial;
   private eyeWhiteMat: THREE.MeshStandardMaterial;
   private eyeDarkMat: THREE.MeshStandardMaterial;
+  private playerBadgeMat: THREE.MeshStandardMaterial;
 
   private baseShirtColor = new THREE.Color();
   private baseAccentColor = new THREE.Color();
@@ -241,6 +248,17 @@ export class AvatarRig {
 
     this.eyeWhiteMat = makeMat('#f8fafc', 0.25, 0.02, 0.08, 0);
     this.eyeDarkMat = makeMat('#0f172a', 0.2, 0.05, 0.0, 0);
+
+    this.playerBadgeMat = new THREE.MeshStandardMaterial({
+      color: '#84cc16',
+      emissive: '#22d3ee',
+      emissiveIntensity: 1.45,
+      roughness: 0.18,
+      metalness: 0.3,
+      transparent: isTransparent,
+      opacity: Math.min(1, opacity + 0.12),
+      depthWrite: opacity > 0.88,
+    });
 
     this.scarfMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -426,6 +444,16 @@ export class AvatarRig {
     this.scarfCollar.position.set(0, 0.245, 0.005);
     this.torsoGroup.add(this.scarfCollar);
 
+    // Optional glowing P1/P2 collar badge ring (enabled via setPlayerBadge)
+    this.collarBadgeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.168, 0.017, 10, 26),
+      this.playerBadgeMat
+    );
+    this.collarBadgeRing.rotation.x = Math.PI / 2;
+    this.collarBadgeRing.position.set(0, 0.255, 0.005);
+    this.collarBadgeRing.visible = false;
+    this.torsoGroup.add(this.collarBadgeRing);
+
     this.proceduralRoot.add(this.torsoGroup);
 
     // --- SCULPTED EXPEDITION BACKPACK (prominent from behind!) ---
@@ -556,9 +584,16 @@ export class AvatarRig {
       );
       wristGlow.rotation.x = Math.PI / 2;
       wristGlow.position.y = 0.045;
-      g.add(palm, wristGlow);
+      const badgeRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.068, 0.015, 8, 18),
+        this.playerBadgeMat
+      );
+      badgeRing.rotation.x = Math.PI / 2;
+      badgeRing.position.y = 0.066;
+      badgeRing.visible = false;
+      g.add(palm, wristGlow, badgeRing);
       this.proceduralRoot.add(g);
-      return { group: g, palm };
+      return { group: g, palm, badgeRing };
     };
 
     const lHand = makeHand();
@@ -567,6 +602,8 @@ export class AvatarRig {
     this.rightHandGroup = rHand.group;
     this.leftHandSphere = lHand.palm;
     this.rightHandSphere = rHand.palm;
+    this.leftWristBadgeRing = lHand.badgeRing;
+    this.rightWristBadgeRing = rHand.badgeRing;
 
     // Two-tone hiking boots with dark sole + rolled cuff
     const makeBoot = () => {
@@ -883,6 +920,32 @@ export class AvatarRig {
   }
 
   /**
+   * Highlights the avatar with a distinct glowing 2P collar & wrist ring accent:
+   * P1 (slot 0) = bright lime/cyan; P2 (slot 1) = vibrant orange/magenta.
+   */
+  public setPlayerBadge(slot: PlayerSlot): void {
+    this.playerBadgeSlot = slot;
+    if (slot === 0) {
+      this.playerBadgeMat.color.set('#84cc16');
+      this.playerBadgeMat.emissive.set('#22d3ee');
+    } else {
+      this.playerBadgeMat.color.set('#f97316');
+      this.playerBadgeMat.emissive.set('#e879f9');
+    }
+    this.playerBadgeMat.emissiveIntensity = 1.5;
+    this.collarBadgeRing.visible = true;
+    this.leftWristBadgeRing.visible = true;
+    this.rightWristBadgeRing.visible = true;
+  }
+
+  /**
+   * Enables gentle Zero-G floating leg tuck and arm-flap responsiveness for Raumknall.
+   */
+  public setZeroGravity(enabled: boolean): void {
+    this.zeroGravity = enabled;
+  }
+
+  /**
    * Optional hook for attaching a future VRM avatar adapter (`@pixiv/three-vrm`).
    * Passing `null` restores the built-in procedural hero avatar.
    */
@@ -976,10 +1039,16 @@ export class AvatarRig {
     const handScale = armsSpread || this.celebrateTimer > 0 ? 1.24 : 1.0;
     this.leftHandGroup.scale.setScalar(handScale);
     this.rightHandGroup.scale.setScalar(handScale);
+
+    if (this.playerBadgeSlot !== null) {
+      const badgePulse = 1.35 + Math.sin(this.animTime * 4.5) * 0.25;
+      this.playerBadgeMat.emissiveIntensity = badgePulse;
+    }
   }
 
   private applyProceduralPose(pose: PoseState): void {
     const isRaft = this.mode === 'raft';
+    const isZeroG = this.zeroGravity;
     const duck =
       pose.stance === 'ducking'
         ? Math.max(0.68, pose.duckAmount)
@@ -992,25 +1061,44 @@ export class AvatarRig {
         ? Math.sin((1 - this.celebrateTimer / 1.1) * Math.PI)
         : 0;
 
-    const stanceCrouch = (isRaft ? 0.11 : 0) + duck * 0.42;
-    const stanceWidth = isRaft ? 0.19 : 0.135;
-    const bob = isRaft
-      ? Math.sin(this.animTime * 5.2) * 0.024
-      : Math.sin(this.animTime * 3.8) * 0.012;
+    const stanceCrouch = isZeroG
+      ? 0.06
+      : (isRaft ? 0.11 : 0) + duck * 0.42;
+    const stanceWidth = isZeroG ? 0.145 : isRaft ? 0.19 : 0.135;
+    const bob = isZeroG
+      ? Math.sin(this.animTime * 2.4) * 0.065
+      : isRaft
+        ? Math.sin(this.animTime * 5.2) * 0.024
+        : Math.sin(this.animTime * 3.8) * 0.012;
 
-    const hipY = Math.max(0.45, 0.88 - stanceCrouch + bob + celeb * 0.08);
+    const hipY = Math.max(
+      0.45,
+      (isZeroG ? 0.96 : 0.88) - stanceCrouch + bob + celeb * 0.08
+    );
     const torsoTiltX = lean * 0.22;
-    const torsoForwardZ = -duck * 0.24 - (isRaft ? 0.05 : 0);
-    const shY = hipY + (0.46 - duck * 0.09);
+    const torsoForwardZ = isZeroG
+      ? -0.06 - Math.sin(this.animTime * 1.9) * 0.03
+      : -duck * 0.24 - (isRaft ? 0.05 : 0);
+    const shY = hipY + (0.46 - (isZeroG ? 0.02 : duck * 0.09));
 
-    const ankleY = 0.08 + jump * 0.15;
-    const kneeBendZ = -0.05 - stanceCrouch * 0.36 - jump * 0.24;
-    const kneeY = (hipY + ankleY) * 0.52 + jump * 0.09;
+    if (isZeroG) {
+      // Weightless floating leg tuck with gentle alternating drift
+      const driftL = Math.sin(this.animTime * 2.1) * 0.05;
+      const driftR = Math.cos(this.animTime * 2.1) * 0.05;
+      this.pLKn.set(-stanceWidth * 1.08 + lean * 0.05, hipY - 0.26 + driftL * 0.5, -0.22);
+      this.pRKn.set(stanceWidth * 1.08 + lean * 0.05, hipY - 0.28 + driftR * 0.5, -0.18);
+      this.pLAk.set(-stanceWidth * 0.95 + lean * 0.04, hipY - 0.56 + driftL, 0.08);
+      this.pRAk.set(stanceWidth * 0.95 + lean * 0.04, hipY - 0.52 + driftR, 0.12);
+    } else {
+      const ankleY = 0.08 + jump * 0.15;
+      const kneeBendZ = -0.05 - stanceCrouch * 0.36 - jump * 0.24;
+      const kneeY = (hipY + ankleY) * 0.52 + jump * 0.09;
 
-    this.pLAk.set(-stanceWidth, ankleY, 0.02);
-    this.pRAk.set(stanceWidth, ankleY, 0.02);
-    this.pLKn.set(-stanceWidth * 1.05 + lean * 0.04, kneeY, kneeBendZ);
-    this.pRKn.set(stanceWidth * 1.05 + lean * 0.04, kneeY, kneeBendZ);
+      this.pLAk.set(-stanceWidth, ankleY, 0.02);
+      this.pRAk.set(stanceWidth, ankleY, 0.02);
+      this.pLKn.set(-stanceWidth * 1.05 + lean * 0.04, kneeY, kneeBendZ);
+      this.pRKn.set(stanceWidth * 1.05 + lean * 0.04, kneeY, kneeBendZ);
+    }
 
     this.pLHp.set(-0.12 + torsoTiltX * 0.35, hipY, 0);
     this.pRHp.set(0.12 + torsoTiltX * 0.35, hipY, 0);
@@ -1024,7 +1112,7 @@ export class AvatarRig {
     );
 
     const counterRoll = this.currentRoll + lean * 0.45;
-    const spreadFactor = pose.armsSpread ? 1 : 0;
+    const spreadFactor = pose.armsSpread || pose.hoverSpread ? 1 : 0;
 
     if (celeb > 0.05) {
       const wave = Math.sin(this.animTime * 16) * 0.08;
@@ -1032,6 +1120,34 @@ export class AvatarRig {
       this.pLWri.set(-0.46 + torsoTiltX, shY + 0.45 + wave, torsoForwardZ - 0.08);
       this.pRElb.set(0.36 + torsoTiltX, shY + 0.16, torsoForwardZ - 0.04);
       this.pRWri.set(0.46 + torsoTiltX, shY + 0.45 - wave, torsoForwardZ - 0.08);
+    } else if (isZeroG) {
+      const flap = this.currentFlapImpulse;
+      const flapAngle =
+        flap > 0.04
+          ? Math.sin(this.animTime * 18) * 0.26 * flap
+          : Math.sin(this.animTime * 2.6) * 0.04;
+      const wingReach = pose.hoverSpread ? 0.72 : 0.56 + flap * 0.12;
+      const elbowReach = wingReach * 0.62;
+      this.pLElb.set(
+        -elbowReach + torsoTiltX,
+        shY + 0.03 + flapAngle * 0.6,
+        torsoForwardZ - 0.05
+      );
+      this.pLWri.set(
+        -wingReach + torsoTiltX,
+        shY + 0.08 + flapAngle,
+        torsoForwardZ - 0.1
+      );
+      this.pRElb.set(
+        elbowReach + torsoTiltX,
+        shY + 0.03 + flapAngle * 0.6,
+        torsoForwardZ - 0.05
+      );
+      this.pRWri.set(
+        wingReach + torsoTiltX,
+        shY + 0.08 + flapAngle,
+        torsoForwardZ - 0.1
+      );
     } else if (spreadFactor > 0) {
       this.pLElb.set(-0.46 + torsoTiltX, shY + 0.02, torsoForwardZ - 0.05);
       this.pLWri.set(-0.74 + torsoTiltX, shY + 0.08, torsoForwardZ - 0.08);
@@ -1168,13 +1284,16 @@ export class AvatarRig {
     const baseY = this.mode === 'raft' ? 0.16 : 0.22;
     this.group.position.set(xOffset, baseY + jumpVisualY, 0);
 
-    // Track vertical velocity & lean for scarf physics
+    // Track vertical velocity, flap impulse & lean for scarf/Zero-G physics
     const rawVel = (jumpVisualY - this.prevJumpY) / safeDt;
     this.verticalVel += (rawVel - this.verticalVel) * Math.min(1, safeDt * 10);
     this.prevJumpY = jumpVisualY;
     this.currentLean += (pose.leanX - this.currentLean) * Math.min(1, safeDt * 10);
+    const targetFlap = pose.flapImpulse ?? 0;
+    this.currentFlapImpulse +=
+      (targetFlap - this.currentFlapImpulse) * Math.min(1, safeDt * 14);
 
-    this.updateReactions(safeDt, pose.armsSpread);
+    this.updateReactions(safeDt, Boolean(pose.armsSpread || pose.hoverSpread));
 
     if (this.vrmAdapter) {
       this.vrmAdapter.updateFromPose(pose, this.mode, safeDt);
@@ -1257,9 +1376,10 @@ export class AvatarRig {
     }
     this.hasSmoothLimbs = true;
 
-    // 3. Legs: use grounded procedural stance legs whenever ducking OR any lower-body landmark
+    // 3. Legs: use grounded procedural stance legs whenever in Zero-G, ducking, OR any lower-body landmark
     // has visibility < 0.55 (common on iPad/table cameras!). Otherwise use strict fixed-bone FK.
     const legsVisible =
+      !this.zeroGravity &&
       pose.stance !== 'ducking' &&
       Math.min(
         lHip.visibility,

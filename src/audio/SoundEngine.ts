@@ -317,6 +317,113 @@ class SoundEngine {
     this.playNoiseBurst(0.42, 'bandpass', 1200, 3200, 1.1, 0.12, 0.04);
   }
 
+  // --- 1000 Lecks (20,000 Leaks) Underwater SFX ---
+
+  /**
+   * Crisp high-frequency glass fracture crack + brief pressurized water hiss.
+   */
+  public playGlassCrack(): void {
+    // Sharp crystalline fracture snap
+    this.playTone(2900, 0.045, 'sawtooth', 0.12, 1150, 0);
+    this.playTone(4200, 0.06, 'triangle', 0.11, 1800, 0.012);
+    this.playTone(1950, 0.07, 'square', 0.06, 620, 0.028);
+    // High-frequency splinter crackle
+    this.playNoiseBurst(0.09, 'highpass', 3600, 5800, 1.4, 0.18, 0.004, 0);
+    // Pressurized water hiss immediately after crack
+    this.playNoiseBurst(0.32, 'bandpass', 2400, 1300, 1.2, 0.13, 0.025, 0.045);
+  }
+
+  /**
+   * Juicy suction pop + rising harmonic chime when plugging a glass leak.
+   */
+  public playLeakPlug(): void {
+    // Satisfying rubbery suction pop
+    this.playTone(180, 0.085, 'sine', 0.18, 560, 0);
+    this.playTone(340, 0.07, 'triangle', 0.12, 720, 0.02);
+    // Rising aqua harmonic chime
+    this.playTone(587.33, 0.12, 'sine', 0.11, undefined, 0.055);
+    this.playTone(880.0, 0.16, 'triangle', 0.11, undefined, 0.11);
+    this.playTone(1174.66, 0.2, 'sine', 0.09, undefined, 0.16);
+  }
+
+  /**
+   * Short pressurized underwater spray jet burst.
+   */
+  public playWaterSpray(): void {
+    this.playNoiseBurst(0.24, 'bandpass', 2800, 1450, 1.5, 0.14, 0.012, 0);
+    this.playNoiseBurst(0.2, 'highpass', 3800, 2200, 0.9, 0.09, 0.015, 0.02);
+    this.playTone(620, 0.11, 'sine', 0.045, 980, 0.03);
+  }
+
+  // --- Rally Ball Arena SFX ---
+
+  /**
+   * Punchy arcade deflection thwack scaled by hit power (0..1).
+   */
+  public playBallHit(power = 0.7): void {
+    const p = Math.max(0.15, Math.min(1.2, power));
+    // Punchy low-mid body thwack
+    this.playTone(185 + p * 75, 0.12, 'triangle', 0.18 * Math.min(1.15, p), 72, 0);
+    // Crisp arcade energy ping
+    this.playTone(460 + p * 260, 0.09, 'sine', 0.13 * Math.min(1.15, p), 740 + p * 340, 0.008);
+    // Percussive snap transient
+    this.playNoiseBurst(0.065, 'bandpass', 1600, 650, 1.1, 0.11 * Math.min(1.15, p), 0.004, 0);
+  }
+
+  /**
+   * Crystalline target block shatter pitching up with combo.
+   */
+  public playBlockBreak(combo = 1): void {
+    const boost = Math.min(1.75, 1 + Math.max(0, combo - 1) * 0.065);
+    // Crisp glass-crystal shatter tones
+    this.playTone(660 * boost, 0.095, 'triangle', 0.14, 990 * boost, 0);
+    this.playTone(1046.5 * boost, 0.13, 'sine', 0.12, 1318.5 * boost, 0.035);
+    // Percussive block pop
+    this.playNoiseBurst(0.085, 'highpass', 2800, 4600, 1.2, 0.11, 0.005, 0);
+    if (combo >= 3) {
+      this.playTone(1567.98 * Math.min(1.4, boost), 0.16, 'sine', 0.085, undefined, 0.075);
+    }
+  }
+
+  /**
+   * Exciting multi-ball splitter fanfare arpeggio.
+   */
+  public playMultiball(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((n, i) => {
+      this.playTone(n, 0.14, 'triangle', 0.13, undefined, i * 0.055);
+      this.playTone(n * 1.5, 0.11, 'sine', 0.06, undefined, i * 0.055 + 0.02);
+    });
+    this.playNoiseBurst(0.28, 'bandpass', 1800, 4200, 1.1, 0.08, 0.02, 0.08);
+  }
+
+  // --- Raumknall (Space Pop) Zero-G SFX ---
+
+  /**
+   * Glossy zero-G soap bubble pop pitching up cleanly with combo.
+   */
+  public playBubblePop(combo = 1): void {
+    const boost = Math.min(1.8, 1 + Math.max(0, combo - 1) * 0.055);
+    // Classic liquid-glossy upward bubble chirp
+    this.playTone(360 * boost, 0.075, 'sine', 0.17, 1180 * boost, 0);
+    // Resonant overtone pop blip
+    this.playTone(760 * boost, 0.09, 'triangle', 0.095, 1520 * boost, 0.022);
+    // Tiny airy film-snap transient
+    this.playNoiseBurst(0.04, 'highpass', 3200, 5200, 1.3, 0.065, 0.003, 0.01);
+    if (combo >= 4) {
+      // Zero-G crystalline sparkle chime on streak
+      this.playTone(1760 * Math.min(1.35, boost), 0.15, 'sine', 0.075, 2093 * Math.min(1.3, boost), 0.055);
+    }
+  }
+
+  /**
+   * Soft airy zero-G arm-flap upward thrust whoosh.
+   */
+  public playWingFlap(): void {
+    this.playNoiseBurst(0.19, 'bandpass', 420, 1450, 1.25, 0.095, 0.028, 0);
+    this.playTone(210, 0.14, 'sine', 0.075, 390, 0.01);
+  }
+
   /**
    * Continuous whitewater rushing ambience using bandpass-filtered noise.
    * Safe to call even if AudioContext is suspended (silently no-ops).
@@ -508,12 +615,156 @@ class SoundEngine {
     }, 205);
   }
 
-  public stopMusic(): void {
+  /**
+   * Dreamy upbeat zero-G synth loop for Raumknall (Space Pop).
+   */
+  public startSpaceMusic(): void {
+    if (this.muted) return;
     if (this.musicTimer !== null) {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
-    this.stopWaterAmbience();
+    this.musicStep = 0;
+
+    // Lush F-Lydian / D-minor-9 floating synth arpeggio + warm sub-bass
+    const bass = [
+      174.61, 0, 174.61, 220.0,
+      146.83, 0, 146.83, 196.0,
+      130.81, 0, 130.81, 164.81,
+      196.0, 0, 220.0, 0,
+    ];
+    const arp = [
+      523.25, 659.25, 783.99, 987.77,
+      880.0, 783.99, 659.25, 587.33,
+      523.25, 659.25, 880.0, 1046.5,
+      987.77, 880.0, 783.99, 659.25,
+    ];
+    const shimmer = [
+      1318.51, 0, 0, 0,
+      1174.66, 0, 0, 0,
+      1046.5, 0, 0, 0,
+      1567.98, 0, 0, 0,
+    ];
+
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const idx = this.musicStep % arp.length;
+      const b = bass[idx];
+      if (b > 0) {
+        this.playTone(b, 0.24, 'sine', 0.052);
+      }
+      this.playTone(arp[idx], 0.17, 'triangle', 0.036);
+      const s = shimmer[idx];
+      if (s > 0) {
+        this.playTone(s, 0.34, 'sine', 0.022);
+      }
+      if (this.musicStep % 4 === 2) {
+        this.playNoiseBurst(0.03, 'highpass', 6200, 7600, 0.9, 0.014, 0.004);
+      }
+      this.musicStep++;
+    }, 185);
+  }
+
+  /**
+   * Deep bubbly aquatic adventure groove for 1000 Lecks (20,000 Leaks).
+   */
+  public startUnderwaterMusic(): void {
+    if (this.muted) return;
+    if (this.musicTimer !== null) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicStep = 0;
+
+    // Warm aquatic Dorian groove + liquid steel-drum plucks + rising bubble blips
+    const bass = [
+      110.0, 0, 164.81, 146.83,
+      130.81, 0, 146.83, 164.81,
+    ];
+    const pluck = [
+      440.0, 523.25, 0, 659.25,
+      587.33, 523.25, 493.88, 0,
+      440.0, 659.25, 783.99, 0,
+      659.25, 587.33, 523.25, 493.88,
+    ];
+
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const bIdx = this.musicStep % bass.length;
+      const pIdx = this.musicStep % pluck.length;
+
+      if (bass[bIdx] > 0) {
+        this.playTone(bass[bIdx], 0.22, 'sine', 0.058);
+      }
+      if (pluck[pIdx] > 0) {
+        this.playTone(pluck[pIdx], 0.14, 'triangle', 0.038);
+      }
+      // Subtle underwater bubble blip on off-beats
+      if (this.musicStep % 4 === 3) {
+        const bubbleStart = 320 + ((this.musicStep * 73) % 240);
+        this.playTone(bubbleStart, 0.065, 'sine', 0.022, bubbleStart * 1.9);
+      }
+      this.musicStep++;
+    }, 215);
+  }
+
+  /**
+   * Energetic arcade synth-bass rally groove for Rally Ball.
+   */
+  public startArenaMusic(): void {
+    if (this.muted) return;
+    if (this.musicTimer !== null) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicStep = 0;
+
+    // Driving E-minor / G-major arcade synth bass + punchy chord stabs
+    const bass = [
+      164.81, 164.81, 196.0, 164.81,
+      146.83, 146.83, 196.0, 220.0,
+      130.81, 130.81, 164.81, 196.0,
+      146.83, 164.81, 196.0, 246.94,
+    ];
+    const lead = [
+      659.25, 0, 783.99, 0,
+      880.0, 783.99, 659.25, 587.33,
+      523.25, 0, 659.25, 783.99,
+      880.0, 0, 987.77, 783.99,
+    ];
+
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const idx = this.musicStep % bass.length;
+      // Punchy sawtooth/triangle synth bass
+      this.playTone(bass[idx], 0.12, 'sawtooth', 0.038);
+      this.playTone(bass[idx] * 0.5, 0.13, 'triangle', 0.042);
+
+      if (lead[idx] > 0) {
+        this.playTone(lead[idx], 0.11, 'square', 0.024);
+      }
+
+      // Crisp arcade kick / hi-hat pulse
+      if (this.musicStep % 4 === 0) {
+        this.playTone(120, 0.09, 'sine', 0.07, 42);
+      } else if (this.musicStep % 2 === 1) {
+        this.playNoiseBurst(0.03, 'highpass', 5800, 7200, 0.8, 0.018, 0.003);
+      }
+
+      this.musicStep++;
+    }, 165);
+  }
+
+  public stopMusic(): void {
+    try {
+      if (this.musicTimer !== null) {
+        clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+      this.stopWaterAmbience();
+    } catch {
+      // Never throw when stopping music, even if AudioContext is suspended/closed
+    }
   }
 }
 

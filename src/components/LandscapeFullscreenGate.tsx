@@ -31,9 +31,15 @@ interface LandscapeFullscreenGateProps {
 
 const DISCIPLINE_HINTS: Record<PlayableDisciplineId, string> = {
   'reflex-ridge':
-    'Tipp: Lehne dich zum Ausweichen, springe über blaue Schranken und ducke dich unter rote Balken.',
+    'Tipp: Lehne dich zum Ausweichen, springe oder hebe beide Hände über blaue Schranken und ducke dich unter rote Balken.',
   'river-rush':
-    'Tipp: Lehne dich zum Steuern, springe über Rampen & Wasserfälle, ducke dich unter Brücken und breite die Arme für Pins aus!',
+    'Tipp: Lehne dich zum Steuern, springe oder hebe beide Hände für Rampen & Wasserfälle und breite die Arme für Pins aus!',
+  '20000-leaks':
+    'Tipp: Halte Risse in der Tiefsee-Glaskammer mit Händen, Füßen & Kopf dicht, bis die Anzeige voll ist!',
+  rallyball:
+    'Tipp: Schlage die Energiebälle mit Händen, Füßen & Kopf zurück gegen die Zielblöcke — löse Multi-Ball-Ketten aus!',
+  'space-pop':
+    'Tipp: Flattere mit den Armen zum Aufsteigen, breite die Arme zum Schweben aus und lasse alle Zero-G-Blasen platzen!',
 };
 
 /**

@@ -1,9 +1,12 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { OneEuroFilter } from './OneEuroFilter';
 import type {
+  BodyPoint,
   CalibrationProfile,
   CameraFacing,
   LandmarkPoint,
+  PlayerMode,
+  PlayerSlot,
   PoseState,
   Stance,
 } from '../types/game';
@@ -30,8 +33,17 @@ export const LM = {
   RIGHT_ANKLE: 28,
 } as const;
 
-export function createEmptyPoseState(): PoseState {
+const SLOT_GRACE_MS = 500;
+const HANDS_JUMP_COOLDOWN_MS = 450;
+const HANDS_JUMP_PULSE_MS = 180;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export function createEmptyPoseState(playerIndex: PlayerSlot = 0): PoseState {
   return {
+    playerIndex,
     detected: false,
     demoMode: false,
     landmarks: [],
@@ -40,33 +52,61 @@ export function createEmptyPoseState(): PoseState {
     jumpHeight: 0,
     duckAmount: 0,
     armsSpread: false,
+    handsRaised: false,
+    handsRaisedJump: false,
     cursor: { active: false, x: 0.5, y: 0.5, hand: 'none' },
     pauseGestureActive: false,
+    head: { x: 0, y: 0.8, visible: false },
     leftHand: { x: -0.4, y: 0.5, visible: false },
     rightHand: { x: 0.4, y: 0.5, visible: false },
+    leftFoot: { x: -0.2, y: 0.1, visible: false },
+    rightFoot: { x: 0.2, y: 0.1, visible: false },
+    depthZ: 0,
+    flapImpulse: 0,
+    hoverSpread: false,
     trackingFps: 0,
   };
+}
+
+interface DemoSkeletonOptions {
+  leanX: number;
+  stance: Stance;
+  handX: number;
+  handY: number;
+  handsRaised: boolean;
+  hoverSpread: boolean;
+  flapImpulse: number;
+  t: number;
+  centerXBase?: number;
+  useManualRightHand?: boolean;
 }
 
 /**
  * Generates a realistic 33-landmark skeleton for Demo / Keyboard testing mode
  * when no webcam is attached or user clicks "Demo-Modus".
  */
-function buildDemoLandmarks(
-  leanX: number,
-  stance: Stance,
-  handX: number,
-  handY: number,
-  t: number
-): LandmarkPoint[] {
+function buildDemoLandmarks(opts: DemoSkeletonOptions): LandmarkPoint[] {
+  const {
+    leanX,
+    stance,
+    handX,
+    handY,
+    handsRaised,
+    hoverSpread,
+    flapImpulse,
+    t,
+    centerXBase = 0.5,
+    useManualRightHand = true,
+  } = opts;
+
   const pts: LandmarkPoint[] = Array.from({ length: 33 }, () => ({
-    x: 0.5,
+    x: centerXBase,
     y: 0.5,
     z: 0,
     visibility: 1,
   }));
 
-  const cx = 0.5 + leanX * 0.16;
+  const cx = clamp(centerXBase + leanX * 0.15, 0.12, 0.88);
   const jumpOffset = stance === 'jumping' ? -0.14 : 0;
   const duckOffset = stance === 'ducking' ? 0.16 : 0;
   const bob = Math.sin(t * 4.5) * 0.008;
@@ -81,54 +121,218 @@ function buildDemoLandmarks(
   pts[LM.LEFT_SHOULDER] = { x: cx - 0.08, y: shoulderY, z: 0, visibility: 1 };
   pts[LM.RIGHT_SHOULDER] = { x: cx + 0.08, y: shoulderY, z: 0, visibility: 1 };
 
-  const armSpread = stance === 'jumping' ? 0.14 : 0.06;
-  pts[LM.LEFT_ELBOW] = {
-    x: cx - 0.14 - armSpread * 0.5,
-    y: shoulderY + 0.1,
-    z: -0.02,
-    visibility: 1,
-  };
-  pts[LM.LEFT_WRIST] = {
-    x: cx - 0.18 - armSpread,
-    y: stance === 'jumping' ? shoulderY - 0.06 : shoulderY + 0.17,
-    z: -0.04,
-    visibility: 1,
-  };
+  const flapWave = flapImpulse > 0.05 ? Math.sin(t * 20) * 0.16 * flapImpulse : 0;
+  const armSpread = hoverSpread
+    ? 0.2
+    : stance === 'jumping' || handsRaised
+      ? 0.13
+      : 0.07;
 
-  // Right hand tracks mouse cursor in demo mode
-  pts[LM.RIGHT_ELBOW] = {
-    x: (cx + 0.08 + handX) * 0.5,
-    y: (shoulderY + handY) * 0.5 + 0.04,
-    z: -0.03,
-    visibility: 1,
-  };
-  pts[LM.RIGHT_WRIST] = {
-    x: handX,
-    y: handY,
-    z: -0.06,
-    visibility: 1,
-  };
+  // Left arm
+  if (hoverSpread) {
+    pts[LM.LEFT_ELBOW] = {
+      x: cx - 0.17,
+      y: shoulderY + 0.01 + flapWave * 0.5,
+      z: -0.02,
+      visibility: 1,
+    };
+    pts[LM.LEFT_WRIST] = {
+      x: cx - 0.28,
+      y: shoulderY - 0.01 + flapWave,
+      z: -0.04,
+      visibility: 1,
+    };
+  } else if (handsRaised) {
+    pts[LM.LEFT_ELBOW] = {
+      x: cx - 0.14,
+      y: shoulderY - 0.04,
+      z: -0.03,
+      visibility: 1,
+    };
+    pts[LM.LEFT_WRIST] = {
+      x: cx - 0.16,
+      y: shoulderY - 0.18 + flapWave,
+      z: -0.05,
+      visibility: 1,
+    };
+  } else {
+    const leftSwayY = Math.sin(t * 2.7 + 1.1) * 0.05 - leanX * 0.07 + flapWave;
+    pts[LM.LEFT_ELBOW] = {
+      x: cx - 0.14 - armSpread * 0.5,
+      y: shoulderY + 0.09 + leftSwayY * 0.5,
+      z: -0.02,
+      visibility: 1,
+    };
+    pts[LM.LEFT_WRIST] = {
+      x: cx - 0.18 - armSpread,
+      y: stance === 'jumping' ? shoulderY - 0.08 : shoulderY + 0.12 + leftSwayY,
+      z: -0.04,
+      visibility: 1,
+    };
+  }
+
+  // Right arm: tracks mouse cursor when enabled, otherwise mirrors athletic pose
+  if (hoverSpread) {
+    pts[LM.RIGHT_ELBOW] = {
+      x: cx + 0.17,
+      y: shoulderY + 0.01 + flapWave * 0.5,
+      z: -0.02,
+      visibility: 1,
+    };
+    pts[LM.RIGHT_WRIST] = {
+      x: cx + 0.28,
+      y: shoulderY - 0.01 + flapWave,
+      z: -0.04,
+      visibility: 1,
+    };
+  } else if (handsRaised) {
+    pts[LM.RIGHT_ELBOW] = {
+      x: cx + 0.14,
+      y: shoulderY - 0.04,
+      z: -0.03,
+      visibility: 1,
+    };
+    pts[LM.RIGHT_WRIST] = {
+      x: cx + 0.16,
+      y: shoulderY - 0.18 + flapWave,
+      z: -0.05,
+      visibility: 1,
+    };
+  } else if (useManualRightHand) {
+    pts[LM.RIGHT_ELBOW] = {
+      x: (cx + 0.08 + handX) * 0.5,
+      y: (shoulderY + handY) * 0.5 + 0.04,
+      z: -0.03,
+      visibility: 1,
+    };
+    pts[LM.RIGHT_WRIST] = {
+      x: handX,
+      y: handY,
+      z: -0.06,
+      visibility: 1,
+    };
+  } else {
+    const rightSwayY = Math.cos(t * 2.9) * 0.05 + leanX * 0.07 + flapWave;
+    pts[LM.RIGHT_ELBOW] = {
+      x: cx + 0.14 + armSpread * 0.5,
+      y: shoulderY + 0.09 + rightSwayY * 0.5,
+      z: -0.02,
+      visibility: 1,
+    };
+    pts[LM.RIGHT_WRIST] = {
+      x: cx + 0.18 + armSpread,
+      y: stance === 'jumping' ? shoulderY - 0.08 : shoulderY + 0.12 + rightSwayY,
+      z: -0.04,
+      visibility: 1,
+    };
+  }
 
   pts[LM.LEFT_HIP] = { x: cx - 0.055, y: hipY, z: 0, visibility: 1 };
   pts[LM.RIGHT_HIP] = { x: cx + 0.055, y: hipY, z: 0, visibility: 1 };
 
+  const leftKick = leanX < -0.35 ? -0.06 : 0;
+  const rightKick = leanX > 0.35 ? -0.06 : 0;
+
   pts[LM.LEFT_KNEE] = {
     x: cx - 0.065 - (stance === 'ducking' ? 0.03 : 0),
-    y: kneeY,
+    y: kneeY + leftKick * 0.4,
     z: stance === 'ducking' ? -0.08 : 0,
     visibility: 1,
   };
   pts[LM.RIGHT_KNEE] = {
     x: cx + 0.065 + (stance === 'ducking' ? 0.03 : 0),
-    y: kneeY,
+    y: kneeY + rightKick * 0.4,
     z: stance === 'ducking' ? -0.08 : 0,
     visibility: 1,
   };
 
-  pts[LM.LEFT_ANKLE] = { x: cx - 0.065, y: ankleY, z: 0, visibility: 1 };
-  pts[LM.RIGHT_ANKLE] = { x: cx + 0.065, y: ankleY, z: 0, visibility: 1 };
+  pts[LM.LEFT_ANKLE] = {
+    x: cx - 0.07 + (leanX < -0.35 ? -0.04 : 0),
+    y: ankleY + leftKick,
+    z: 0,
+    visibility: 1,
+  };
+  pts[LM.RIGHT_ANKLE] = {
+    x: cx + 0.07 + (leanX > 0.35 ? 0.04 : 0),
+    y: ankleY + rightKick,
+    z: 0,
+    visibility: 1,
+  };
 
   return pts;
+}
+
+interface PlayerSlotTracker {
+  slot: PlayerSlot;
+  state: PoseState;
+  calibration: CalibrationProfile | null;
+  calibrationShoulderWidth: number;
+  // Independent One-Euro-Filter set per player
+  leanFilter: OneEuroFilter;
+  cursorXFilter: OneEuroFilter;
+  cursorYFilter: OneEuroFilter;
+  hipYFilter: OneEuroFilter;
+  shoulderYFilter: OneEuroFilter;
+  depthZFilter: OneEuroFilter;
+  flapFilter: OneEuroFilter;
+  // Nearest-centroid identity-lock state
+  lastCentroidX: number | null;
+  lastCentroidY: number | null;
+  lastSeenMs: number;
+  // Hands-up-jump state
+  wasHandsRaised: boolean;
+  handsJumpCooldownUntil: number;
+  handsJumpActiveUntil: number;
+  // Zero-G arm-flap tracking
+  prevAvgWristRelY: number | null;
+  prevFlapTimeMs: number;
+  flapEnergy: number;
+  // Demo mode per-player transient state
+  demoJumpUntil: number;
+  demoDuckUntil: number;
+  demoHandsJumpCooldownUntil: number;
+  demoHandsJumpActiveUntil: number;
+  demoDepthZ: number;
+  demoFlapEnergy: number;
+  demoLastTickMs: number;
+}
+
+function createSlotTracker(slot: PlayerSlot): PlayerSlotTracker {
+  return {
+    slot,
+    state: createEmptyPoseState(slot),
+    calibration: null,
+    calibrationShoulderWidth: 0.16,
+    leanFilter: new OneEuroFilter(2.2, 0.12),
+    cursorXFilter: new OneEuroFilter(2.0, 0.18),
+    cursorYFilter: new OneEuroFilter(2.0, 0.18),
+    hipYFilter: new OneEuroFilter(2.5, 0.15),
+    shoulderYFilter: new OneEuroFilter(2.5, 0.15),
+    depthZFilter: new OneEuroFilter(1.8, 0.08),
+    flapFilter: new OneEuroFilter(3.5, 0.2),
+    lastCentroidX: null,
+    lastCentroidY: null,
+    lastSeenMs: 0,
+    wasHandsRaised: false,
+    handsJumpCooldownUntil: 0,
+    handsJumpActiveUntil: 0,
+    prevAvgWristRelY: null,
+    prevFlapTimeMs: 0,
+    flapEnergy: 0,
+    demoJumpUntil: 0,
+    demoDuckUntil: 0,
+    demoHandsJumpCooldownUntil: 0,
+    demoHandsJumpActiveUntil: 0,
+    demoDepthZ: 0,
+    demoFlapEnergy: 0,
+    demoLastTickMs: performance.now(),
+  };
+}
+
+interface PoseCandidate {
+  landmarks: LandmarkPoint[];
+  cx: number;
+  cy: number;
 }
 
 export class PoseEngine {
@@ -142,16 +346,17 @@ export class PoseEngine {
 
   private facing: CameraFacing = 'user';
   private demoMode = false;
-  private calibration: CalibrationProfile | null = null;
-  private state: PoseState = createEmptyPoseState();
-  private listeners = new Set<(state: PoseState) => void>();
+  private playerMode: PlayerMode = 1;
+  private desiredNumPoses: PlayerMode = 1;
+  private isReconfiguring = false;
+  private trackingFps = 0;
 
-  // Filters for butter-smooth responsive output
-  private leanFilter = new OneEuroFilter(2.2, 0.12);
-  private cursorXFilter = new OneEuroFilter(2.0, 0.18);
-  private cursorYFilter = new OneEuroFilter(2.0, 0.18);
-  private hipYFilter = new OneEuroFilter(2.5, 0.15);
-  private shoulderYFilter = new OneEuroFilter(2.5, 0.15);
+  private slots: [PlayerSlotTracker, PlayerSlotTracker] = [
+    createSlotTracker(0),
+    createSlotTracker(1),
+  ];
+
+  private listeners = new Set<(state: PoseState) => void>();
 
   // Tracking FPS counter
   private fpsFrames = 0;
@@ -160,8 +365,6 @@ export class PoseEngine {
   // Demo keyboard/mouse & Touch swipe controls
   private demoKeys = new Set<string>();
   private demoMouse = { x: 0.65, y: 0.4 };
-  private demoJumpUntil = 0;
-  private touchDuckUntil = 0;
   private touchLane: -1 | 0 | 1 = 0; // -1 = left, 0 = center, +1 = right
   private touchOverrideUntil = 0;
   private touchStartX = 0;
@@ -170,14 +373,50 @@ export class PoseEngine {
   private touchTracking = false;
   private touchHandledSwipe = false;
   private touchListenersAttached = false;
+  private demoListenersAttached = false;
 
   public onUpdate(cb: (state: PoseState) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
   }
 
+  /**
+   * Returns P1 (`slot 0`) PoseState for full backwards compatibility.
+   */
   public getState(): PoseState {
-    return this.state;
+    return this.slots[0].state;
+  }
+
+  public setPlayerMode(mode: PlayerMode): void {
+    if (this.playerMode === mode) return;
+    this.playerMode = mode;
+    this.desiredNumPoses = mode;
+
+    // Reset P2 slot cleanly so no stale landmarks or filter history leak across mode switches
+    this.resetSlot(1);
+
+    if (this.demoMode) {
+      this.slots[0].calibration = this.buildDefaultDemoCalibration(mode === 2 ? 0.28 : 0.5);
+      this.slots[1].calibration = this.buildDefaultDemoCalibration(0.72);
+    }
+
+    if (this.landmarker) {
+      void this.applyNumPosesToLandmarker(mode);
+    }
+  }
+
+  public getPlayerMode(): PlayerMode {
+    return this.playerMode;
+  }
+
+  public getPlayerPose(slot: PlayerSlot): PoseState {
+    return this.slots[slot].state;
+  }
+
+  public getActivePoses(): PoseState[] {
+    return this.playerMode === 2
+      ? [this.slots[0].state, this.slots[1].state]
+      : [this.slots[0].state];
   }
 
   public getVideoElement(): HTMLVideoElement | null {
@@ -192,14 +431,43 @@ export class PoseEngine {
     return this.demoMode;
   }
 
-  public getCalibration(): CalibrationProfile | null {
-    return this.calibration;
+  public getCalibration(slot: PlayerSlot = 0): CalibrationProfile | null {
+    return this.slots[slot].calibration;
+  }
+
+  private async applyNumPosesToLandmarker(mode: PlayerMode): Promise<void> {
+    if (!this.landmarker || this.isReconfiguring) return;
+    this.isReconfiguring = true;
+    try {
+      await this.landmarker.setOptions({ numPoses: mode });
+    } catch {
+      // Fallback: cleanly close and recreate the landmarker without leaking GPU/WASM resources
+      try {
+        this.landmarker.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.landmarker = null;
+      await this.initModel();
+    } finally {
+      this.isReconfiguring = false;
+      // If mode changed again while reconfiguring, apply latest desired mode
+      if (this.landmarker && this.desiredNumPoses !== mode) {
+        void this.applyNumPosesToLandmarker(this.desiredNumPoses);
+      }
+    }
   }
 
   public async initModel(onProgress?: (msg: string) => void): Promise<void> {
-    if (this.landmarker) return;
+    if (this.landmarker) {
+      if (this.desiredNumPoses !== this.playerMode) {
+        await this.applyNumPosesToLandmarker(this.playerMode);
+      }
+      return;
+    }
     onProgress?.('Lade KI-Bewegungstracking (MediaPipe)...');
     const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
+    const numPoses = this.playerMode;
     try {
       this.landmarker = await PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
@@ -207,7 +475,7 @@ export class PoseEngine {
           delegate: 'GPU',
         },
         runningMode: 'VIDEO',
-        numPoses: 1,
+        numPoses,
         minPoseDetectionConfidence: 0.45,
         minPosePresenceConfidence: 0.45,
         minTrackingConfidence: 0.45,
@@ -220,7 +488,7 @@ export class PoseEngine {
           delegate: 'CPU',
         },
         runningMode: 'VIDEO',
-        numPoses: 1,
+        numPoses,
         minPoseDetectionConfidence: 0.45,
         minPosePresenceConfidence: 0.45,
         minTrackingConfidence: 0.45,
@@ -273,18 +541,27 @@ export class PoseEngine {
     this.startLoop();
   }
 
-  public startDemoMode(): void {
-    this.stopCameraStream();
-    this.demoMode = true;
-    this.touchLane = 0;
-    this.calibration = {
+  private buildDefaultDemoCalibration(centerX: number): CalibrationProfile {
+    return {
       standingShoulderY: 0.32,
       standingHipY: 0.55,
       standingAnkleY: 0.89,
       torsoHeight: 0.23,
-      centerX: 0.5,
+      centerX,
       calibratedAt: Date.now(),
     };
+  }
+
+  public startDemoMode(): void {
+    this.stopCameraStream();
+    this.demoMode = true;
+    this.touchLane = 0;
+    this.slots[0].calibration = this.buildDefaultDemoCalibration(
+      this.playerMode === 2 ? 0.28 : 0.5
+    );
+    this.slots[0].calibrationShoulderWidth = 0.16;
+    this.slots[1].calibration = this.buildDefaultDemoCalibration(0.72);
+    this.slots[1].calibrationShoulderWidth = 0.16;
     this.attachDemoListeners();
     this.attachTouchListeners();
     this.startLoop();
@@ -297,23 +574,20 @@ export class PoseEngine {
   }
 
   /**
-   * Captures current standing posture as baseline for ducking / jumping / leaning.
+   * Calibrates a specific player slot (`0` = P1, `1` = P2) from its current posture.
    */
-  public calibrateFromCurrentPose(): CalibrationProfile | null {
+  public calibrateSlot(slot: PlayerSlot): boolean {
+    const tracker = this.slots[slot];
     if (this.demoMode) {
-      this.calibration = {
-        standingShoulderY: 0.32,
-        standingHipY: 0.55,
-        standingAnkleY: 0.89,
-        torsoHeight: 0.23,
-        centerX: 0.5,
-        calibratedAt: Date.now(),
-      };
-      return this.calibration;
+      const defaultCenter =
+        this.playerMode === 2 ? (slot === 0 ? 0.28 : 0.72) : 0.5;
+      tracker.calibration = this.buildDefaultDemoCalibration(defaultCenter);
+      tracker.calibrationShoulderWidth = 0.16;
+      return true;
     }
 
-    const lm = this.state.landmarks;
-    if (lm.length < 29) return null;
+    const lm = tracker.state.landmarks;
+    if (lm.length < 29) return false;
 
     const lSh = lm[LM.LEFT_SHOULDER];
     const rSh = lm[LM.RIGHT_SHOULDER];
@@ -330,8 +604,9 @@ export class PoseEngine {
         : Math.min(0.95, hipY + (hipY - shoulderY) * 1.45);
     const centerX = (lHip.x + rHip.x + lSh.x + rSh.x) * 0.25;
     const torsoHeight = Math.max(0.12, hipY - shoulderY);
+    const shoulderWidth = Math.max(0.08, Math.abs(rSh.x - lSh.x));
 
-    this.calibration = {
+    tracker.calibration = {
       standingShoulderY: shoulderY,
       standingHipY: hipY,
       standingAnkleY: ankleY,
@@ -339,15 +614,70 @@ export class PoseEngine {
       centerX,
       calibratedAt: Date.now(),
     };
-    return this.calibration;
+    tracker.calibrationShoulderWidth = shoulderWidth;
+    tracker.depthZFilter.reset();
+    return true;
+  }
+
+  /**
+   * Calibrates P1 (and P2 if active & detected in 2P mode).
+   */
+  public calibrate(): boolean {
+    const p1Ok = this.calibrateSlot(0);
+    if (this.playerMode === 2) {
+      const p2Ok = this.calibrateSlot(1);
+      return p1Ok || p2Ok;
+    }
+    return p1Ok;
+  }
+
+  /**
+   * Captures current standing posture as baseline for ducking / jumping / leaning.
+   * Calibrates P1 (and P2 when in 2P mode) and returns P1's CalibrationProfile.
+   */
+  public calibrateFromCurrentPose(): CalibrationProfile | null {
+    this.calibrateSlot(0);
+    if (this.playerMode === 2) {
+      this.calibrateSlot(1);
+    }
+    return this.slots[0].calibration;
+  }
+
+  private resetSlotFilters(slot: PlayerSlot): void {
+    const t = this.slots[slot];
+    t.leanFilter.reset();
+    t.cursorXFilter.reset();
+    t.cursorYFilter.reset();
+    t.hipYFilter.reset();
+    t.shoulderYFilter.reset();
+    t.depthZFilter.reset();
+    t.flapFilter.reset();
+  }
+
+  private resetSlot(slot: PlayerSlot): void {
+    const t = this.slots[slot];
+    t.state = createEmptyPoseState(slot);
+    t.lastCentroidX = null;
+    t.lastCentroidY = null;
+    t.lastSeenMs = 0;
+    t.wasHandsRaised = false;
+    t.handsJumpCooldownUntil = 0;
+    t.handsJumpActiveUntil = 0;
+    t.prevAvgWristRelY = null;
+    t.prevFlapTimeMs = 0;
+    t.flapEnergy = 0;
+    t.demoJumpUntil = 0;
+    t.demoDuckUntil = 0;
+    t.demoHandsJumpCooldownUntil = 0;
+    t.demoHandsJumpActiveUntil = 0;
+    t.demoDepthZ = 0;
+    t.demoFlapEnergy = 0;
+    this.resetSlotFilters(slot);
   }
 
   private resetFilters(): void {
-    this.leanFilter.reset();
-    this.cursorXFilter.reset();
-    this.cursorYFilter.reset();
-    this.hipYFilter.reset();
-    this.shoulderYFilter.reset();
+    this.resetSlotFilters(0);
+    this.resetSlotFilters(1);
   }
 
   private startLoop(): void {
@@ -367,6 +697,7 @@ export class PoseEngine {
     if (
       !this.video ||
       !this.landmarker ||
+      this.isReconfiguring ||
       this.video.readyState < 2 ||
       now - this.lastInferenceMs < this.minInferenceIntervalMs
     ) {
@@ -380,81 +711,336 @@ export class PoseEngine {
     const result = this.landmarker.detectForVideo(this.video, now);
     this.fpsFrames++;
     if (now - this.fpsLastCheck >= 1000) {
-      this.state.trackingFps = Math.round(
+      this.trackingFps = Math.round(
         (this.fpsFrames * 1000) / (now - this.fpsLastCheck)
       );
       this.fpsFrames = 0;
       this.fpsLastCheck = now;
     }
 
-    const raw = result.landmarks?.[0];
-    if (!raw || raw.length < 29) {
-      this.state = {
-        ...this.state,
-        detected: false,
-        cursor: { ...this.state.cursor, active: false },
-      };
-      this.emit();
-      return;
-    }
-
     // Mirror X when using front camera so movement matches TV mirror view
     const mirror = this.facing === 'user';
-    const landmarks: LandmarkPoint[] = raw.map((p) => ({
-      x: mirror ? 1 - p.x : p.x,
-      y: p.y,
-      z: p.z,
-      visibility: p.visibility ?? 0.9,
-    }));
+    const rawList = result.landmarks ?? [];
+    const candidates: PoseCandidate[] = [];
 
-    this.processLandmarks(landmarks, now);
+    for (let i = 0; i < rawList.length; i++) {
+      const raw = rawList[i];
+      if (!raw || raw.length < 29) continue;
+      const landmarks: LandmarkPoint[] = raw.map((p) => ({
+        x: mirror ? 1 - p.x : p.x,
+        y: p.y,
+        z: p.z,
+        visibility: p.visibility ?? 0.9,
+      }));
+      const lSh = landmarks[LM.LEFT_SHOULDER];
+      const rSh = landmarks[LM.RIGHT_SHOULDER];
+      const lHip = landmarks[LM.LEFT_HIP];
+      const rHip = landmarks[LM.RIGHT_HIP];
+      const cx = (lSh.x + rSh.x + lHip.x + rHip.x) * 0.25;
+      const cy = (lSh.y + rSh.y + lHip.y + rHip.y) * 0.25;
+      candidates.push({ landmarks, cx, cy });
+    }
+
+    const assigned = this.assignCandidatesToSlots(candidates, now);
+
+    if (assigned[0]) {
+      this.processSlotLandmarks(0, assigned[0].landmarks, now);
+    } else {
+      this.markSlotUndetected(0, now);
+    }
+
+    if (this.playerMode === 2) {
+      if (assigned[1]) {
+        this.processSlotLandmarks(1, assigned[1].landmarks, now);
+      } else {
+        this.markSlotUndetected(1, now);
+      }
+    } else {
+      this.markSlotUndetected(1, now);
+    }
+
+    this.emit();
+  }
+
+  /**
+   * Nearest-Centroid Slot Tracker with hysteresis & 0.5s grace window.
+   * Guarantees P1 (left in mirrored camera) and P2 (right in mirrored camera)
+   * NEVER swap avatars even when MediaPipe shuffles result.landmarks indices.
+   */
+  private assignCandidatesToSlots(
+    candidates: PoseCandidate[],
+    now: number
+  ): [PoseCandidate | null, PoseCandidate | null] {
+    const out: [PoseCandidate | null, PoseCandidate | null] = [null, null];
+    if (candidates.length === 0) return out;
+
+    const s0 = this.slots[0];
+    const s1 = this.slots[1];
+    const s0Active =
+      s0.lastCentroidX !== null &&
+      s0.lastCentroidY !== null &&
+      now - s0.lastSeenMs <= SLOT_GRACE_MS;
+    const s1Active =
+      s1.lastCentroidX !== null &&
+      s1.lastCentroidY !== null &&
+      now - s1.lastSeenMs <= SLOT_GRACE_MS;
+
+    const distToSlot = (cand: PoseCandidate, slot: PlayerSlotTracker): number => {
+      const dx = cand.cx - (slot.lastCentroidX ?? 0.5);
+      const dy = (cand.cy - (slot.lastCentroidY ?? 0.45)) * 0.7;
+      return Math.hypot(dx, dy);
+    };
+
+    if (this.playerMode === 1) {
+      let best = candidates[0];
+      let bestScore = Infinity;
+      for (const cand of candidates) {
+        const score = s0Active
+          ? distToSlot(cand, s0)
+          : Math.abs(cand.cx - 0.5);
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+      out[0] = best;
+      s0.lastCentroidX = best.cx;
+      s0.lastCentroidY = best.cy;
+      s0.lastSeenMs = now;
+      return out;
+    }
+
+    // 2-Player mode
+    if (candidates.length >= 2) {
+      // Take the two most prominent (leftmost & rightmost if >2 ever occur)
+      const sortedByX = [...candidates].sort((a, b) => a.cx - b.cx);
+      const cA = sortedByX[0];
+      const cB = sortedByX[sortedByX.length - 1];
+
+      if (s0Active && s1Active) {
+        // Hysteresis: bias slightly toward keeping P1 left & P2 right when distances are close,
+        // while strongly locking onto previous slot centroids so avatars never swap!
+        const directCost = distToSlot(cA, s0) + distToSlot(cB, s1);
+        const swappedCost = distToSlot(cB, s0) + distToSlot(cA, s1) + 0.06;
+        if (directCost <= swappedCost) {
+          out[0] = cA;
+          out[1] = cB;
+        } else {
+          out[0] = cB;
+          out[1] = cA;
+        }
+      } else if (s0Active) {
+        const dA = distToSlot(cA, s0);
+        const dB = distToSlot(cB, s0);
+        if (dA <= dB + 0.04) {
+          out[0] = cA;
+          out[1] = cB;
+        } else {
+          out[0] = cB;
+          out[1] = cA;
+        }
+      } else if (s1Active) {
+        const dA = distToSlot(cA, s1);
+        const dB = distToSlot(cB, s1);
+        if (dB <= dA + 0.04) {
+          out[0] = cA;
+          out[1] = cB;
+        } else {
+          out[0] = cB;
+          out[1] = cA;
+        }
+      } else {
+        // Fresh acquisition: P1 = left person, P2 = right person
+        out[0] = cA;
+        out[1] = cB;
+      }
+    } else {
+      // Exactly 1 candidate visible in 2P mode
+      const cand = candidates[0];
+      if (s0Active && s1Active) {
+        const d0 = distToSlot(cand, s0);
+        const d1 = distToSlot(cand, s1);
+        if (d0 <= d1) {
+          out[0] = cand;
+        } else {
+          out[1] = cand;
+        }
+      } else if (s0Active) {
+        const d0 = distToSlot(cand, s0);
+        if (d0 < 0.36 || cand.cx < 0.52) {
+          out[0] = cand;
+        } else {
+          out[1] = cand;
+        }
+      } else if (s1Active) {
+        const d1 = distToSlot(cand, s1);
+        if (d1 < 0.36 || cand.cx >= 0.48) {
+          out[1] = cand;
+        } else {
+          out[0] = cand;
+        }
+      } else {
+        // Fresh single person: assign by mirrored screen half
+        if (cand.cx < 0.5) {
+          out[0] = cand;
+        } else {
+          out[1] = cand;
+        }
+      }
+    }
+
+    for (const idx of [0, 1] as const) {
+      const matched = out[idx];
+      const tracker = this.slots[idx];
+      if (matched) {
+        // If re-acquiring after grace window expired, reset filters cleanly
+        if (tracker.lastCentroidX === null) {
+          this.resetSlotFilters(idx);
+        }
+        tracker.lastCentroidX = matched.cx;
+        tracker.lastCentroidY = matched.cy;
+        tracker.lastSeenMs = now;
+      }
+    }
+
+    return out;
+  }
+
+  private markSlotUndetected(slot: PlayerSlot, now: number): void {
+    const tracker = this.slots[slot];
+    if (
+      tracker.lastCentroidX !== null &&
+      now - tracker.lastSeenMs > SLOT_GRACE_MS
+    ) {
+      tracker.lastCentroidX = null;
+      tracker.lastCentroidY = null;
+    }
+    tracker.wasHandsRaised = false;
+    tracker.prevAvgWristRelY = null;
+    tracker.flapEnergy = Math.max(0, tracker.flapEnergy * 0.85);
+    tracker.state = {
+      ...tracker.state,
+      playerIndex: slot,
+      detected: false,
+      handsRaised: false,
+      handsRaisedJump: false,
+      flapImpulse: 0,
+      hoverSpread: false,
+      cursor: { ...tracker.state.cursor, active: false },
+      trackingFps: this.trackingFps,
+    };
+  }
+
+  private toBodyPoint(
+    lm: LandmarkPoint,
+    centerX: number,
+    xGain: number,
+    visThreshold = 0.35
+  ): BodyPoint {
+    return {
+      x: clamp((lm.x - centerX) * xGain, -1, 1),
+      y: clamp(1 - lm.y, 0, 1),
+      visible: lm.visibility >= visThreshold,
+    };
   }
 
   private updateDemoPose(now: number): void {
-    let targetLean = this.touchLane * 0.92;
-    if (this.demoKeys.has('ArrowLeft') || this.demoKeys.has('KeyA')) {
-      targetLean = -0.92;
+    const tSec = now / 1000;
+    const is2P = this.playerMode === 2;
+
+    // --- PLAYER 1 (slot 0) ---
+    const p1 = this.slots[0];
+    const p1Dt = Math.min(0.1, Math.max(0.001, (now - p1.demoLastTickMs) / 1000));
+    p1.demoLastTickMs = now;
+
+    let p1TargetLean = this.touchLane * 0.92;
+    const p1Left = is2P
+      ? this.demoKeys.has('KeyA')
+      : this.demoKeys.has('KeyA') || this.demoKeys.has('ArrowLeft');
+    const p1Right = is2P
+      ? this.demoKeys.has('KeyD')
+      : this.demoKeys.has('KeyD') || this.demoKeys.has('ArrowRight');
+    const p1Duck = is2P
+      ? this.demoKeys.has('KeyS') || this.demoKeys.has('ControlLeft')
+      : this.demoKeys.has('KeyS') ||
+        this.demoKeys.has('ArrowDown') ||
+        this.demoKeys.has('ControlLeft');
+    const p1JumpKey = is2P
+      ? this.demoKeys.has('KeyW') || this.demoKeys.has('Space')
+      : this.demoKeys.has('KeyW') ||
+        this.demoKeys.has('ArrowUp') ||
+        this.demoKeys.has('Space');
+    const p1Space = this.demoKeys.has('Space');
+    const p1DepthBack = this.demoKeys.has('KeyQ');
+    const p1DepthFwd = this.demoKeys.has('KeyE');
+    const p1Hover = is2P
+      ? this.demoKeys.has('ShiftLeft')
+      : this.demoKeys.has('ShiftLeft') || this.demoKeys.has('ShiftRight');
+
+    if (p1Left) {
+      p1TargetLean = -0.92;
       this.touchLane = 0;
-    } else if (this.demoKeys.has('ArrowRight') || this.demoKeys.has('KeyD')) {
-      targetLean = 0.92;
+    } else if (p1Right) {
+      p1TargetLean = 0.92;
       this.touchLane = 0;
     }
 
-    let stance: Stance = 'standing';
+    let p1Stance: Stance = 'standing';
+    if (now < p1.demoDuckUntil || p1Duck) {
+      p1Stance = 'ducking';
+    } else if (now < p1.demoJumpUntil || p1JumpKey) {
+      p1Stance = 'jumping';
+    }
+
+    const p1TargetDepth = p1DepthFwd ? 0.85 : p1DepthBack ? -0.85 : 0;
+    p1.demoDepthZ += (p1TargetDepth - p1.demoDepthZ) * Math.min(1, p1Dt * 8);
+
+    const p1HandsRaised = p1Space || p1Stance === 'jumping';
     if (
-      now < this.touchDuckUntil ||
-      this.demoKeys.has('ArrowDown') ||
-      this.demoKeys.has('KeyS') ||
-      this.demoKeys.has('ControlLeft')
+      p1Space &&
+      !p1.wasHandsRaised &&
+      now >= p1.demoHandsJumpCooldownUntil
     ) {
-      stance = 'ducking';
-    } else if (
-      now < this.demoJumpUntil ||
-      this.demoKeys.has('ArrowUp') ||
-      this.demoKeys.has('KeyW') ||
-      this.demoKeys.has('Space')
-    ) {
-      stance = 'jumping';
+      p1.demoHandsJumpCooldownUntil = now + HANDS_JUMP_COOLDOWN_MS;
+      p1.demoHandsJumpActiveUntil = now + HANDS_JUMP_PULSE_MS;
+    }
+    p1.wasHandsRaised = p1Space;
+    const p1HandsRaisedJump = now < p1.demoHandsJumpActiveUntil;
+
+    if (p1Space) {
+      p1.demoFlapEnergy = Math.min(1, p1.demoFlapEnergy + p1Dt * 4.5);
+    } else {
+      p1.demoFlapEnergy = Math.max(0, p1.demoFlapEnergy - p1Dt * 2.2);
     }
 
-    const smoothedLean = this.leanFilter.filter(targetLean, now);
-    const landmarks = buildDemoLandmarks(
-      smoothedLean,
-      stance,
-      this.demoMouse.x,
-      this.demoMouse.y,
-      now / 1000
-    );
+    const p1SmoothedLean = p1.leanFilter.filter(p1TargetLean, now);
+    const p1CenterBase = is2P ? 0.28 : 0.5;
+    const p1Landmarks = buildDemoLandmarks({
+      leanX: p1SmoothedLean,
+      stance: p1Stance,
+      handX: is2P ? clamp(this.demoMouse.x * 0.5, 0.04, 0.48) : this.demoMouse.x,
+      handY: this.demoMouse.y,
+      handsRaised: p1HandsRaised,
+      hoverSpread: p1Hover,
+      flapImpulse: p1.demoFlapEnergy,
+      t: tSec,
+      centerXBase: p1CenterBase,
+      useManualRightHand: true,
+    });
 
-    this.state = {
+    const p1Gain = is2P ? 3.4 : 2.15;
+    p1.state = {
+      playerIndex: 0,
       detected: true,
       demoMode: true,
-      landmarks,
-      leanX: smoothedLean,
-      stance,
-      jumpHeight: stance === 'jumping' ? 1 : 0,
-      duckAmount: stance === 'ducking' ? 1 : 0,
-      armsSpread: stance === 'jumping',
+      landmarks: p1Landmarks,
+      leanX: p1SmoothedLean,
+      stance: p1Stance,
+      jumpHeight: p1Stance === 'jumping' ? 1 : 0,
+      duckAmount: p1Stance === 'ducking' ? 1 : 0,
+      armsSpread: p1Stance === 'jumping' || p1Hover,
+      handsRaised: p1HandsRaised,
+      handsRaisedJump: p1HandsRaisedJump,
       cursor: {
         active: !this.touchTracking && now > this.touchOverrideUntil,
         x: this.demoMouse.x,
@@ -462,51 +1048,156 @@ export class PoseEngine {
         hand: 'right',
       },
       pauseGestureActive: this.demoKeys.has('KeyP'),
-      leftHand: {
-        x: (landmarks[LM.LEFT_WRIST].x - 0.5) * 2,
-        y: 1 - landmarks[LM.LEFT_WRIST].y,
-        visible: true,
-      },
-      rightHand: {
-        x: (landmarks[LM.RIGHT_WRIST].x - 0.5) * 2,
-        y: 1 - landmarks[LM.RIGHT_WRIST].y,
-        visible: true,
-      },
+      head: this.toBodyPoint(p1Landmarks[LM.NOSE], p1CenterBase, p1Gain),
+      leftHand: this.toBodyPoint(p1Landmarks[LM.LEFT_WRIST], p1CenterBase, p1Gain),
+      rightHand: this.toBodyPoint(p1Landmarks[LM.RIGHT_WRIST], p1CenterBase, p1Gain),
+      leftFoot: this.toBodyPoint(p1Landmarks[LM.LEFT_ANKLE], p1CenterBase, p1Gain),
+      rightFoot: this.toBodyPoint(p1Landmarks[LM.RIGHT_ANKLE], p1CenterBase, p1Gain),
+      depthZ: clamp(p1.demoDepthZ, -1, 1),
+      flapImpulse: clamp(p1.demoFlapEnergy, 0, 1),
+      hoverSpread: p1Hover,
       trackingFps: 60,
     };
+
+    // --- PLAYER 2 (slot 1) ---
+    const p2 = this.slots[1];
+    if (is2P) {
+      const p2Dt = Math.min(0.1, Math.max(0.001, (now - p2.demoLastTickMs) / 1000));
+      p2.demoLastTickMs = now;
+
+      let p2TargetLean = 0;
+      if (this.demoKeys.has('ArrowLeft')) p2TargetLean = -0.92;
+      else if (this.demoKeys.has('ArrowRight')) p2TargetLean = 0.92;
+
+      const p2Duck = this.demoKeys.has('ArrowDown');
+      const p2ActionKey =
+        this.demoKeys.has('Enter') || this.demoKeys.has('ShiftRight');
+      const p2JumpKey = this.demoKeys.has('ArrowUp') || p2ActionKey;
+      const p2DepthBack = this.demoKeys.has('KeyN');
+      const p2DepthFwd = this.demoKeys.has('KeyM');
+      const p2Hover =
+        this.demoKeys.has('ControlRight') || this.demoKeys.has('Slash');
+
+      let p2Stance: Stance = 'standing';
+      if (now < p2.demoDuckUntil || p2Duck) {
+        p2Stance = 'ducking';
+      } else if (now < p2.demoJumpUntil || p2JumpKey) {
+        p2Stance = 'jumping';
+      }
+
+      const p2TargetDepth = p2DepthFwd ? 0.85 : p2DepthBack ? -0.85 : 0;
+      p2.demoDepthZ += (p2TargetDepth - p2.demoDepthZ) * Math.min(1, p2Dt * 8);
+
+      const p2HandsRaised = p2ActionKey || p2Stance === 'jumping';
+      if (
+        p2ActionKey &&
+        !p2.wasHandsRaised &&
+        now >= p2.demoHandsJumpCooldownUntil
+      ) {
+        p2.demoHandsJumpCooldownUntil = now + HANDS_JUMP_COOLDOWN_MS;
+        p2.demoHandsJumpActiveUntil = now + HANDS_JUMP_PULSE_MS;
+      }
+      p2.wasHandsRaised = p2ActionKey;
+      const p2HandsRaisedJump = now < p2.demoHandsJumpActiveUntil;
+
+      if (p2ActionKey) {
+        p2.demoFlapEnergy = Math.min(1, p2.demoFlapEnergy + p2Dt * 4.5);
+      } else {
+        p2.demoFlapEnergy = Math.max(0, p2.demoFlapEnergy - p2Dt * 2.2);
+      }
+
+      const p2SmoothedLean = p2.leanFilter.filter(p2TargetLean, now);
+      const p2CenterBase = 0.72;
+      const p2Landmarks = buildDemoLandmarks({
+        leanX: p2SmoothedLean,
+        stance: p2Stance,
+        handX: p2CenterBase + 0.16,
+        handY: 0.4,
+        handsRaised: p2HandsRaised,
+        hoverSpread: p2Hover,
+        flapImpulse: p2.demoFlapEnergy,
+        t: tSec + 0.7,
+        centerXBase: p2CenterBase,
+        useManualRightHand: false,
+      });
+
+      const p2Gain = 3.4;
+      p2.state = {
+        playerIndex: 1,
+        detected: true,
+        demoMode: true,
+        landmarks: p2Landmarks,
+        leanX: p2SmoothedLean,
+        stance: p2Stance,
+        jumpHeight: p2Stance === 'jumping' ? 1 : 0,
+        duckAmount: p2Stance === 'ducking' ? 1 : 0,
+        armsSpread: p2Stance === 'jumping' || p2Hover,
+        handsRaised: p2HandsRaised,
+        handsRaisedJump: p2HandsRaisedJump,
+        cursor: {
+          active: false,
+          x: 0.72,
+          y: 0.5,
+          hand: 'none',
+        },
+        pauseGestureActive: false,
+        head: this.toBodyPoint(p2Landmarks[LM.NOSE], p2CenterBase, p2Gain),
+        leftHand: this.toBodyPoint(p2Landmarks[LM.LEFT_WRIST], p2CenterBase, p2Gain),
+        rightHand: this.toBodyPoint(p2Landmarks[LM.RIGHT_WRIST], p2CenterBase, p2Gain),
+        leftFoot: this.toBodyPoint(p2Landmarks[LM.LEFT_ANKLE], p2CenterBase, p2Gain),
+        rightFoot: this.toBodyPoint(p2Landmarks[LM.RIGHT_ANKLE], p2CenterBase, p2Gain),
+        depthZ: clamp(p2.demoDepthZ, -1, 1),
+        flapImpulse: clamp(p2.demoFlapEnergy, 0, 1),
+        hoverSpread: p2Hover,
+        trackingFps: 60,
+      };
+    } else {
+      p2.state = createEmptyPoseState(1);
+    }
 
     this.emit();
   }
 
-  private processLandmarks(lm: LandmarkPoint[], now: number): void {
+  private processSlotLandmarks(
+    slot: PlayerSlot,
+    lm: LandmarkPoint[],
+    now: number
+  ): void {
+    const tracker = this.slots[slot];
+    const nose = lm[LM.NOSE];
     const lSh = lm[LM.LEFT_SHOULDER];
     const rSh = lm[LM.RIGHT_SHOULDER];
     const lHip = lm[LM.LEFT_HIP];
     const rHip = lm[LM.RIGHT_HIP];
     const lWri = lm[LM.LEFT_WRIST];
     const rWri = lm[LM.RIGHT_WRIST];
+    const lAnk = lm[LM.LEFT_ANKLE];
+    const rAnk = lm[LM.RIGHT_ANKLE];
 
-    const shoulderY = this.shoulderYFilter.filter((lSh.y + rSh.y) * 0.5, now);
-    const hipY = this.hipYFilter.filter((lHip.y + rHip.y) * 0.5, now);
+    const shoulderY = tracker.shoulderYFilter.filter((lSh.y + rSh.y) * 0.5, now);
+    const hipY = tracker.hipYFilter.filter((lHip.y + rHip.y) * 0.5, now);
     const bodyCenterX = (lSh.x + rSh.x + lHip.x + rHip.x) * 0.25;
     const torsoTilt = (lSh.x + rSh.x) * 0.5 - (lHip.x + rHip.x) * 0.5;
+    const currentTorsoHeight = Math.max(0.1, hipY - shoulderY);
 
     // Auto-bootstrap calibration if not yet explicitly calibrated
-    const cal = this.calibration ?? {
+    const defaultCenterX =
+      this.playerMode === 2 ? (slot === 0 ? 0.28 : 0.72) : 0.5;
+    const cal = tracker.calibration ?? {
       standingShoulderY: 0.32,
       standingHipY: 0.56,
       standingAnkleY: 0.88,
-      torsoHeight: Math.max(0.14, hipY - shoulderY),
-      centerX: 0.5,
+      torsoHeight: Math.max(0.14, currentTorsoHeight),
+      centerX: defaultCenterX,
       calibratedAt: 0,
     };
 
     // Lateral movement: combine stepping left/right + upper-body leaning
+    const leanSpan = Math.max(0.14, cal.torsoHeight * 0.85);
     const rawLean =
-      ((bodyCenterX - cal.centerX) / Math.max(0.14, cal.torsoHeight * 0.85)) * 1.15 +
-      torsoTilt * 3.0;
-    const clampedLean = Math.max(-1, Math.min(1, rawLean));
-    const leanX = this.leanFilter.filter(clampedLean, now);
+      ((bodyCenterX - cal.centerX) / leanSpan) * 1.15 + torsoTilt * 3.0;
+    const clampedLean = clamp(rawLean, -1, 1);
+    const leanX = tracker.leanFilter.filter(clampedLean, now);
 
     // Vertical stance detection relative to calibrated standing posture
     const shoulderDelta = shoulderY - cal.standingShoulderY; // positive = lower (ducking), negative = higher (jumping)
@@ -521,10 +1212,18 @@ export class PoseEngine {
 
     if (shoulderDelta > duckThreshold) {
       stance = 'ducking';
-      duckAmount = Math.min(1, (shoulderDelta - duckThreshold) / (cal.torsoHeight * 0.45) + 0.35);
+      duckAmount = Math.min(
+        1,
+        (shoulderDelta - duckThreshold) / (cal.torsoHeight * 0.45) + 0.35
+      );
     } else if (hipDelta < jumpThreshold || shoulderDelta < jumpThreshold * 1.1) {
       stance = 'jumping';
-      jumpHeight = Math.min(1, (-Math.min(hipDelta, shoulderDelta) - Math.abs(jumpThreshold)) / (cal.torsoHeight * 0.35) + 0.45);
+      jumpHeight = Math.min(
+        1,
+        (-Math.min(hipDelta, shoulderDelta) - Math.abs(jumpThreshold)) /
+          (cal.torsoHeight * 0.35) +
+          0.45
+      );
     }
 
     // Arms spread check (both wrists wide outside shoulders)
@@ -532,56 +1231,126 @@ export class PoseEngine {
     const wristSpan = Math.abs(rWri.x - lWri.x);
     const armsSpread = wristSpan > shoulderWidth * 2.3;
 
+    // Hands-Up-Jump detection (separate from stance so 1000 Lecks / Rally Ball / Raumknall stay unaffected!)
+    const handsRaised =
+      lWri.visibility >= 0.4 &&
+      rWri.visibility >= 0.4 &&
+      lWri.y < shoulderY - 0.08 &&
+      rWri.y < shoulderY - 0.08;
+
+    if (
+      handsRaised &&
+      !tracker.wasHandsRaised &&
+      now >= tracker.handsJumpCooldownUntil
+    ) {
+      tracker.handsJumpCooldownUntil = now + HANDS_JUMP_COOLDOWN_MS;
+      tracker.handsJumpActiveUntil = now + HANDS_JUMP_PULSE_MS;
+    }
+    tracker.wasHandsRaised = handsRaised;
+    const handsRaisedJump = now < tracker.handsJumpActiveUntil;
+
+    // DepthZ estimation (-1 back .. +1 forward) from shoulder width + torso height vs baseline
+    const baseShoulderW = Math.max(0.08, tracker.calibrationShoulderWidth);
+    const currentScale = shoulderWidth * 0.55 + currentTorsoHeight * 0.45;
+    const baseScale = baseShoulderW * 0.55 + cal.torsoHeight * 0.45;
+    const rawDepthZ = clamp(((currentScale / Math.max(0.08, baseScale)) - 1.0) * 3.2, -1, 1);
+    const depthZ = clamp(tracker.depthZFilter.filter(rawDepthZ, now), -1, 1);
+
+    // Zero-G Arm Flap Impulse (0..1) & Hover Spread (Raumknall)
+    const avgWristRelY = (lWri.y + rWri.y) * 0.5 - shoulderY;
+    const flapDtSec =
+      tracker.prevFlapTimeMs > 0
+        ? Math.min(0.15, Math.max(0.01, (now - tracker.prevFlapTimeMs) / 1000))
+        : 0.033;
+    tracker.prevFlapTimeMs = now;
+
+    if (
+      tracker.prevAvgWristRelY !== null &&
+      lWri.visibility >= 0.35 &&
+      rWri.visibility >= 0.35 &&
+      wristSpan > shoulderWidth * 1.25
+    ) {
+      const wristVelY = (avgWristRelY - tracker.prevAvgWristRelY) / flapDtSec;
+      // Downward push (positive velY) or energetic wing flapping feeds lift impulse
+      if (wristVelY > 0.35) {
+        tracker.flapEnergy = Math.min(1, tracker.flapEnergy + wristVelY * 0.32);
+      } else if (Math.abs(wristVelY) > 0.65) {
+        tracker.flapEnergy = Math.min(1, tracker.flapEnergy + Math.abs(wristVelY) * 0.14);
+      } else {
+        tracker.flapEnergy = Math.max(0, tracker.flapEnergy - flapDtSec * 1.9);
+      }
+    } else {
+      tracker.flapEnergy = Math.max(0, tracker.flapEnergy - flapDtSec * 2.2);
+    }
+    tracker.prevAvgWristRelY = avgWristRelY;
+    const flapImpulse = clamp(tracker.flapFilter.filter(tracker.flapEnergy, now), 0, 1);
+
+    const hoverSpread =
+      lWri.visibility >= 0.35 &&
+      rWri.visibility >= 0.35 &&
+      wristSpan > shoulderWidth * 2.05 &&
+      Math.abs(lWri.y - shoulderY) < cal.torsoHeight * 0.65 &&
+      Math.abs(rWri.y - shoulderY) < cal.torsoHeight * 0.65;
+
     // Menu hand cursor: pick whichever hand is raised higher (above hip level)
     const leftRaised = lWri.visibility > 0.35 && lWri.y < hipY + 0.05;
     const rightRaised = rWri.visibility > 0.35 && rWri.y < hipY + 0.05;
 
     let cursorActive = false;
     let cursorHand: 'left' | 'right' | 'none' = 'none';
-    let targetCurX = this.state.cursor.x;
-    let targetCurY = this.state.cursor.y;
+    let targetCurX = tracker.state.cursor.x;
+    let targetCurY = tracker.state.cursor.y;
 
     if (leftRaised || rightRaised) {
       cursorActive = true;
-      const useRight =
-        rightRaised && (!leftRaised || rWri.y <= lWri.y);
+      const useRight = rightRaised && (!leftRaised || rWri.y <= lWri.y);
       const chosen = useRight ? rWri : lWri;
       cursorHand = useRight ? 'right' : 'left';
-      // Expand hand box to full screen comfortably so player doesn't have to over-reach
-      targetCurX = Math.max(0.02, Math.min(0.98, (chosen.x - 0.14) / 0.72));
-      targetCurY = Math.max(0.02, Math.min(0.98, (chosen.y - 0.12) / 0.62));
+      targetCurX = clamp((chosen.x - 0.14) / 0.72, 0.02, 0.98);
+      targetCurY = clamp((chosen.y - 0.12) / 0.62, 0.02, 0.98);
     }
 
-    const curX = this.cursorXFilter.filter(targetCurX, now);
-    const curY = this.cursorYFilter.filter(targetCurY, now);
+    const curX = tracker.cursorXFilter.filter(targetCurX, now);
+    const curY = tracker.cursorYFilter.filter(targetCurY, now);
 
     // Kinect-style Pause Gesture: left arm angled down-left at ~45 deg while right arm relaxed
+    // (Does not conflict with both-hands-up jump!)
     const pauseGestureActive =
+      !handsRaised &&
       lWri.visibility > 0.5 &&
       lWri.x < lSh.x - shoulderWidth * 1.15 &&
       lWri.y > lSh.y + 0.05 &&
       lWri.y < hipY + 0.12 &&
       (!rightRaised || rWri.y > hipY - 0.02);
 
-    // Allow touch swipe override even while camera mode is active
-    const touchOverrideActive = now < this.touchOverrideUntil;
-    const finalLeanX = touchOverrideActive
-      ? this.leanFilter.filter(this.touchLane * 0.92, now)
-      : leanX;
+    // Allow touch swipe override for P1 even while camera mode is active
+    let finalLeanX = leanX;
     let finalStance = stance;
     let finalJumpHeight = jumpHeight;
     let finalDuckAmount = duckAmount;
-    if (now < this.touchDuckUntil) {
-      finalStance = 'ducking';
-      finalDuckAmount = 1;
-      finalJumpHeight = 0;
-    } else if (now < this.demoJumpUntil) {
-      finalStance = 'jumping';
-      finalJumpHeight = 1;
-      finalDuckAmount = 0;
+
+    if (slot === 0) {
+      const touchOverrideActive = now < this.touchOverrideUntil;
+      if (touchOverrideActive) {
+        finalLeanX = tracker.leanFilter.filter(this.touchLane * 0.92, now);
+      }
+      if (now < tracker.demoDuckUntil) {
+        finalStance = 'ducking';
+        finalDuckAmount = 1;
+        finalJumpHeight = 0;
+      } else if (now < tracker.demoJumpUntil) {
+        finalStance = 'jumping';
+        finalJumpHeight = 1;
+        finalDuckAmount = 0;
+      }
     }
 
-    this.state = {
+    // 5-Point Body Tracking mapped cleanly to -1..1 X (relative to player's calibrated zone) & 0..1 Y
+    const xGain = this.playerMode === 2 ? 3.4 : 2.15;
+    const refCenterX = cal.centerX;
+
+    tracker.state = {
+      playerIndex: slot,
       detected: true,
       demoMode: false,
       landmarks: lm,
@@ -590,6 +1359,8 @@ export class PoseEngine {
       jumpHeight: finalJumpHeight,
       duckAmount: finalDuckAmount,
       armsSpread,
+      handsRaised,
+      handsRaisedJump,
       cursor: {
         active: cursorActive,
         x: curX,
@@ -597,32 +1368,53 @@ export class PoseEngine {
         hand: cursorHand,
       },
       pauseGestureActive,
-      leftHand: {
-        x: (lWri.x - 0.5) * 2,
-        y: 1 - lWri.y,
-        visible: lWri.visibility > 0.35,
-      },
-      rightHand: {
-        x: (rWri.x - 0.5) * 2,
-        y: 1 - rWri.y,
-        visible: rWri.visibility > 0.35,
-      },
-      trackingFps: this.state.trackingFps,
+      head: this.toBodyPoint(nose, refCenterX, xGain),
+      leftHand: this.toBodyPoint(lWri, refCenterX, xGain),
+      rightHand: this.toBodyPoint(rWri, refCenterX, xGain),
+      leftFoot: this.toBodyPoint(lAnk, refCenterX, xGain),
+      rightFoot: this.toBodyPoint(rAnk, refCenterX, xGain),
+      depthZ,
+      flapImpulse,
+      hoverSpread,
+      trackingFps: this.trackingFps,
     };
-
-    this.emit();
   }
 
   private emit(): void {
+    const p1State = this.slots[0].state;
     for (const cb of this.listeners) {
-      cb(this.state);
+      cb(p1State);
     }
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
+    const isRepeat = this.demoKeys.has(e.code);
     this.demoKeys.add(e.code);
-    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
-      this.demoJumpUntil = performance.now() + 480;
+    const now = performance.now();
+
+    if (this.playerMode === 2) {
+      // P1 jump / flap impulse
+      if (e.code === 'KeyW' || e.code === 'Space') {
+        this.slots[0].demoJumpUntil = now + 480;
+        if (!isRepeat && e.code === 'Space') {
+          this.slots[0].demoFlapEnergy = Math.min(1, this.slots[0].demoFlapEnergy + 0.65);
+        }
+      }
+      // P2 jump / flap impulse
+      if (e.code === 'ArrowUp' || e.code === 'Enter' || e.code === 'ShiftRight') {
+        this.slots[1].demoJumpUntil = now + 480;
+        if (!isRepeat && (e.code === 'Enter' || e.code === 'ShiftRight')) {
+          this.slots[1].demoFlapEnergy = Math.min(1, this.slots[1].demoFlapEnergy + 0.65);
+        }
+      }
+    } else {
+      // 1P mode: both WASD and Arrows + Space control P1
+      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        this.slots[0].demoJumpUntil = now + 480;
+        if (!isRepeat && e.code === 'Space') {
+          this.slots[0].demoFlapEnergy = Math.min(1, this.slots[0].demoFlapEnergy + 0.65);
+        }
+      }
     }
   };
 
@@ -632,8 +1424,8 @@ export class PoseEngine {
 
   private handleMouseMove = (e: MouseEvent) => {
     this.demoMouse = {
-      x: Math.max(0.02, Math.min(0.98, e.clientX / window.innerWidth)),
-      y: Math.max(0.02, Math.min(0.98, e.clientY / window.innerHeight)),
+      x: clamp(e.clientX / window.innerWidth, 0.02, 0.98),
+      y: clamp(e.clientY / window.innerHeight, 0.02, 0.98),
     };
   };
 
@@ -646,18 +1438,20 @@ export class PoseEngine {
     } else if (direction === 'right') {
       this.touchLane = Math.min(1, this.touchLane + 1) as -1 | 0 | 1;
     } else if (direction === 'up') {
-      this.touchDuckUntil = 0;
-      this.demoJumpUntil = now + 580;
+      this.slots[0].demoDuckUntil = 0;
+      this.slots[0].demoJumpUntil = now + 580;
     } else if (direction === 'down') {
-      this.demoJumpUntil = 0;
-      this.touchDuckUntil = now + 720;
+      this.slots[0].demoJumpUntil = 0;
+      this.slots[0].demoDuckUntil = now + 720;
     }
   }
 
   public resetTouchLane(): void {
     this.touchLane = 0;
-    this.demoJumpUntil = 0;
-    this.touchDuckUntil = 0;
+    this.slots[0].demoJumpUntil = 0;
+    this.slots[0].demoDuckUntil = 0;
+    this.slots[1].demoJumpUntil = 0;
+    this.slots[1].demoDuckUntil = 0;
   }
 
   private handleTouchStart = (e: TouchEvent) => {
@@ -729,12 +1523,16 @@ export class PoseEngine {
   }
 
   private attachDemoListeners(): void {
+    if (this.demoListenersAttached) return;
+    this.demoListenersAttached = true;
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mousemove', this.handleMouseMove);
   }
 
   private detachDemoListeners(): void {
+    if (!this.demoListenersAttached) return;
+    this.demoListenersAttached = false;
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mousemove', this.handleMouseMove);

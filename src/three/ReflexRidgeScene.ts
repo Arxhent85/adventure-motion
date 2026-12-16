@@ -6,6 +6,7 @@ import {
   type HudSnapshot,
   type MedalTier,
   type PlayableDisciplineId,
+  type PlayerSlot,
   type RunResult,
   type TrackDifficulty,
 } from '../types/game';
@@ -85,6 +86,8 @@ export class ReflexRidgeScene implements MiniGameScene {
   private cartGroup: THREE.Group;
 
   private difficulty: TrackDifficulty;
+  private playerIndex: PlayerSlot;
+  private isSplitscreen: boolean;
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onFinish: (result: RunResult) => void;
 
@@ -142,6 +145,7 @@ export class ReflexRidgeScene implements MiniGameScene {
   // Runtime state
   private rafId: number | null = null;
   private finishTimeoutId: number | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private lastTime = 0;
   private paused = false;
   private finished = false;
@@ -210,27 +214,38 @@ export class ReflexRidgeScene implements MiniGameScene {
 
     this.container = opts.container;
     this.difficulty = opts.difficulty;
+    this.playerIndex = opts.playerIndex ?? 0;
+    this.isSplitscreen = Boolean(opts.isSplitscreen);
     this.onHudUpdate = opts.onHudUpdate;
     this.onFinish = opts.onFinish;
     this.speed = FAIR_DIFFICULTY_TUNING[this.difficulty].baseSpeed;
 
-    highlightEngine.reset();
+    if (this.playerIndex === 0) {
+      highlightEngine.reset();
+    }
 
-    // WebGLRenderer (configured & DPR-managed by GraphicsPipeline)
+    // WebGLRenderer (configured & DPR-managed by GraphicsPipeline; capped <= 1.25 in 2P splitscreen)
     this.renderer = new THREE.WebGLRenderer({
       antialias: false, // Postprocessing handles AA / MSAA
       powerPreference: 'high-performance',
     });
-    const initW = Math.max(1, this.container.clientWidth);
-    const initH = Math.max(1, this.container.clientHeight);
-    this.renderer.setSize(initW, initH);
+    const initW = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const initH = Math.max(1, this.container.clientHeight || window.innerHeight);
+    if (this.isSplitscreen) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    }
+    this.renderer.setSize(initW, initH, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(62, initW / initH, 0.15, 280);
+    const baseFov = this.isSplitscreen ? 66 : 62;
+    this.camera = new THREE.PerspectiveCamera(baseFov, initW / initH, 0.15, 280);
     this.actionCamera = new ActionCameraRig(this.camera, {
-      baseFov: 62,
+      baseFov,
       boostFovDelta: 8.5,
       followOffset: new THREE.Vector3(0, 2.88, 5.15),
       lookOffset: new THREE.Vector3(0, 1.48, -16),
@@ -256,6 +271,11 @@ export class ReflexRidgeScene implements MiniGameScene {
       chromaticAberration: true,
     });
     this.pipeline.setSize(initW, initH);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    if (this.isSplitscreen) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    }
 
     // Shimmering Canyon River far below the trestle bridge
     this.water = new WaterSurface({
@@ -298,6 +318,9 @@ export class ReflexRidgeScene implements MiniGameScene {
 
     // Build Semi-Transparent 3D Avatar
     this.avatar = new AvatarRig(opts.avatarPreset, 0.8);
+    if (this.isSplitscreen) {
+      this.avatar.setPlayerBadge?.(this.playerIndex);
+    }
     this.scene.add(this.avatar.group);
 
     // Pre-populate initial obstacles & pins
@@ -307,6 +330,10 @@ export class ReflexRidgeScene implements MiniGameScene {
     }
 
     window.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }
@@ -870,11 +897,14 @@ export class ReflexRidgeScene implements MiniGameScene {
 
   private handleResize = () => {
     if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
     this.pipeline.setSize(w, h);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
   };
 
   private loop = (now: number) => {
@@ -892,7 +922,7 @@ export class ReflexRidgeScene implements MiniGameScene {
       this.fpsCheckAt = now;
     }
 
-    const pose = poseEngine.getState();
+    const pose = poseEngine.getPlayerPose(this.playerIndex);
 
     // Pause gesture detection during active gameplay
     if (!this.paused && !this.finished && this.countdownTimer <= 0) {
@@ -950,7 +980,7 @@ export class ReflexRidgeScene implements MiniGameScene {
 
   private updateSimulation(dt: number, now: number): void {
     const cfg = FAIR_DIFFICULTY_TUNING[this.difficulty];
-    const pose = poseEngine.getState();
+    const pose = poseEngine.getPlayerPose(this.playerIndex);
 
     // Countdown before moving
     if (this.countdownTimer > 0) {
@@ -958,10 +988,14 @@ export class ReflexRidgeScene implements MiniGameScene {
       const curInt = Math.ceil(this.countdownTimer);
       if (curInt < this.lastCountdownInt && curInt >= 0) {
         this.lastCountdownInt = curInt;
-        soundEngine.playCountdown(curInt === 0);
+        if (this.playerIndex === 0) {
+          soundEngine.playCountdown(curInt === 0);
+        }
         if (curInt === 0) {
           this.addCallout('LOS GEHT’S!', '#bef264');
-          soundEngine.startAdventureMusic();
+          if (this.playerIndex === 0) {
+            soundEngine.startAdventureMusic();
+          }
         }
       }
       this.foliage.update(dt, 0);
@@ -969,7 +1003,8 @@ export class ReflexRidgeScene implements MiniGameScene {
     }
 
     this.elapsedPlay += dt;
-    const isJumping = pose.stance === 'jumping';
+    // Hands-Up-Jump: raising both hands OR physical jump triggers jump cleanly!
+    const isJumping = pose.stance === 'jumping' || Boolean(pose.handsRaisedJump);
     if (isJumping && !this.wasJumping) {
       soundEngine.playJump();
       this.spawnBurst(pose.leanX * 1.1, 0.25, 0.2, '#38bdf8', 10, true);
@@ -1085,7 +1120,8 @@ export class ReflexRidgeScene implements MiniGameScene {
         if (ob.kind === 'duck') {
           dodgedCleanly = pose.stance === 'ducking';
         } else if (ob.kind === 'jump') {
-          dodgedCleanly = pose.stance === 'jumping' || this.jumpVisualY > 0.35;
+          dodgedCleanly =
+            pose.stance === 'jumping' || Boolean(pose.handsRaisedJump) || this.jumpVisualY > 0.35;
         } else if (ob.kind === 'dodge-right') {
           dodgedCleanly = playerX > 0.22;
         } else if (ob.kind === 'dodge-left') {
@@ -1308,6 +1344,8 @@ export class ReflexRidgeScene implements MiniGameScene {
 
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.finishTimeoutId !== null) clearTimeout(this.finishTimeoutId);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('resize', this.handleResize);
     soundEngine.stopMusic();
 

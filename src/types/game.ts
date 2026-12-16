@@ -14,7 +14,21 @@ export type DisciplineId =
   | '20000-leaks'
   | 'space-pop';
 
-export type PlayableDisciplineId = 'reflex-ridge' | 'river-rush';
+export type PlayableDisciplineId =
+  | 'reflex-ridge'
+  | 'river-rush'
+  | '20000-leaks'
+  | 'rallyball'
+  | 'space-pop';
+
+export type PlayerMode = 1 | 2;
+export type PlayerSlot = 0 | 1;
+
+export interface BodyPoint {
+  x: number; // -1 (left) to +1 (right), mirrored
+  y: number; // 0 (bottom) to 1 (top)
+  visible: boolean;
+}
 
 export type DifficultyHighscores = Record<TrackDifficulty, number>;
 
@@ -59,6 +73,7 @@ export interface CalibrationProfile {
 }
 
 export interface PoseState {
+  playerIndex?: PlayerSlot;
   detected: boolean;
   demoMode: boolean;
   landmarks: LandmarkPoint[]; // 33 MediaPipe Pose landmarks
@@ -67,6 +82,10 @@ export interface PoseState {
   jumpHeight: number; // 0..1
   duckAmount: number; // 0..1
   armsSpread: boolean;
+  /** Both hands clearly raised above shoulder/head level */
+  handsRaised?: boolean;
+  /** Debounced rising-edge jump impulse triggered by raising both hands */
+  handsRaisedJump?: boolean;
   // Screen-space normalized cursor (0..1) from dominant raised hand
   cursor: {
     active: boolean;
@@ -76,9 +95,18 @@ export interface PoseState {
   };
   // Pause gesture: left hand raised & held out to side
   pauseGestureActive: boolean;
-  // Normalized hand positions for coin/target reach (-1..1 X, 0..1 Y)
-  leftHand: { x: number; y: number; visible: boolean };
-  rightHand: { x: number; y: number; visible: boolean };
+  // Normalized 5-point body hit positions (-1..1 X, 0..1 Y)
+  head?: BodyPoint;
+  leftHand: BodyPoint;
+  rightHand: BodyPoint;
+  leftFoot?: BodyPoint;
+  rightFoot?: BodyPoint;
+  /** Forward/back depth relative to standing calibration (-1 back .. +1 forward) */
+  depthZ?: number;
+  /** Arm-flap upward lift impulse (0..1) for Zero-G Raumknall */
+  flapImpulse?: number;
+  /** Arms held out to sides for Zero-G hover in Raumknall */
+  hoverSpread?: boolean;
   trackingFps: number;
 }
 
@@ -190,6 +218,16 @@ export interface HudSnapshot {
   paused: boolean;
 }
 
+export interface CoopResult {
+  playerMode: PlayerMode;
+  teamScore: number;
+  player1Score: number;
+  player2Score: number;
+  player1Avatar: AvatarPreset;
+  player2Avatar?: AvatarPreset;
+  winner?: 0 | 1 | 'tie' | 'coop';
+}
+
 export interface RunResult {
   discipline?: PlayableDisciplineId;
   difficulty: TrackDifficulty;
@@ -203,6 +241,12 @@ export interface RunResult {
   isNewHighscore: boolean;
   previousHighscore: number;
   photos: HighlightPhoto[];
+  /** Optional 2-player / coop result fields for SummaryScreen */
+  playerMode?: PlayerMode;
+  player2Score?: number;
+  player2Avatar?: AvatarPreset;
+  teamScore?: number;
+  coopResult?: CoopResult;
 }
 
 export interface DisciplineInfo {
@@ -231,39 +275,39 @@ export const DISCIPLINES: DisciplineInfo[] = [
     id: 'river-rush',
     title: 'River Rush',
     subtitle: 'Wildwasser-Rafting',
-    description: 'Steuere dein Floß durch wilde Stromschnellen, weiche Felsen aus, springe über Wasserfälle und sammle Adventure-Pins!',
+    description: 'Steuere dein Floß durch wilde Stromschnellen, stürze 18m-Wasserfälle hinab und sammle Adventure-Pins!',
     playable: true,
     gradient: 'from-cyan-500/30 via-blue-500/20 to-teal-500/25',
     badgeColor: '#06b6d4',
     icon: 'river',
   },
   {
-    id: 'rallyball',
-    title: 'Rallyball',
-    subtitle: '3D-Treffer-Arena',
-    description: 'Schlage Bälle mit Händen, Füßen & Kopf gegen Zielblöcke. (Bald verfügbar)',
-    playable: false,
-    gradient: 'from-rose-500/20 via-orange-500/15 to-amber-500/15',
-    badgeColor: '#f43f5e',
-    icon: 'rally',
-  },
-  {
     id: '20000-leaks',
-    title: '20,000 Leaks',
+    title: '1000 Lecks',
     subtitle: 'Tiefsee-Glaskammer',
-    description: 'Halte Lecks in der Unterwasser-Kuppel mit Händen und Füßen dicht. (Bald verfügbar)',
-    playable: false,
-    gradient: 'from-blue-600/20 via-indigo-500/15 to-cyan-500/15',
+    description: 'Halte Lecks in der Unterwasser-Kuppel mit Händen, Füßen & Kopf dicht, bevor das Wasser steigt!',
+    playable: true,
+    gradient: 'from-blue-600/30 via-indigo-500/20 to-cyan-500/25',
     badgeColor: '#3b82f6',
     icon: 'leaks',
   },
   {
+    id: 'rallyball',
+    title: 'Rally Ball',
+    subtitle: '3D-Treffer-Arena',
+    description: 'Schlage Energiebälle mit Händen, Füßen & Kopf gegen Zielblöcke und löse Multi-Ball-Ketten aus!',
+    playable: true,
+    gradient: 'from-rose-500/30 via-orange-500/20 to-amber-500/25',
+    badgeColor: '#f43f5e',
+    icon: 'rally',
+  },
+  {
     id: 'space-pop',
-    title: 'Space Pop',
+    title: 'Raumknall',
     subtitle: 'Zero-G Blasenjagd',
-    description: 'Schwebe durch die Raumstation und lasse Schwerelosigkeits-Blasen platzen. (Bald verfügbar)',
-    playable: false,
-    gradient: 'from-purple-500/20 via-fuchsia-500/15 to-indigo-500/15',
+    description: 'Flatter in Schwerelosigkeit durch die Raumstation und lasse schwebende Blasen platzen!',
+    playable: true,
+    gradient: 'from-purple-500/30 via-fuchsia-500/20 to-indigo-500/25',
     badgeColor: '#a855f7',
     icon: 'space',
   },
@@ -323,6 +367,9 @@ export function loadAllHighscores(): HighscoreMap {
   return {
     'reflex-ridge': loadDisciplineHighscores('reflex-ridge'),
     'river-rush': loadDisciplineHighscores('river-rush'),
+    '20000-leaks': loadDisciplineHighscores('20000-leaks'),
+    rallyball: loadDisciplineHighscores('rallyball'),
+    'space-pop': loadDisciplineHighscores('space-pop'),
   };
 }
 
