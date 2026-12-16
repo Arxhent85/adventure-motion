@@ -171,8 +171,6 @@ export class RiverRushScene implements MiniGameScene {
 
   private riverRockGeo!: THREE.DodecahedronGeometry;
   private riverRockMat!: THREE.MeshStandardMaterial;
-  private cliffWallDropGeo!: THREE.BoxGeometry;
-  private cliffWallDropMat!: THREE.MeshStandardMaterial;
   private foamRingGeo!: THREE.RingGeometry;
   private foamRingMat!: THREE.MeshBasicMaterial;
   private driftwoodGeo!: THREE.CylinderGeometry;
@@ -246,6 +244,7 @@ export class RiverRushScene implements MiniGameScene {
   private raftLaneX = 0;
   private raftVx = 0;
   private raftY = 0;
+  private raftZ = 0;
   private raftVy = 0;
   private raftAirborne = false;
   private raftAirTime = 0;
@@ -254,6 +253,7 @@ export class RiverRushScene implements MiniGameScene {
   private wasJumping = false;
   private bowSprayAccum = 0;
   private boostTrailAccum = 0;
+  private verticalWindAccum = 0;
 
   // Pause gesture
   private pauseHoldMs = 0;
@@ -494,19 +494,6 @@ export class RiverRushScene implements MiniGameScene {
         roughnessMap: this.rockTextures.roughnessMap,
         roughness: 0.78,
         metalness: 0.08,
-      })
-    );
-
-    // Steep wet rocky canyon drop-walls flanking the 18m waterfall plunge
-    this.cliffWallDropGeo = this.trackGeo(new THREE.BoxGeometry(8.5, 25, 16));
-    this.cliffWallDropMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#344149',
-        map: this.rockTextures.map,
-        bumpMap: this.rockTextures.bumpMap,
-        bumpScale: 0.28,
-        roughness: 0.88,
-        metalness: 0.02,
       })
     );
 
@@ -1141,7 +1128,7 @@ export class RiverRushScene implements MiniGameScene {
   private spawnWaterfallDrop(zPos: number): void {
     const group = new THREE.Group();
 
-    // True 3D parabolic 18m waterfall cascade with foaming lip, mist plume & rainbow arc!
+    // True 3D parabolic 18m waterfall cascade with foaming lip, mist plume & subtle side rainbow!
     const parabolicWaterfall = new ParabolicWaterfallCascade({
       width: 17.5,
       dropHeight: WATERFALL_DROP_HEIGHT,
@@ -1150,13 +1137,7 @@ export class RiverRushScene implements MiniGameScene {
     });
     group.add(parabolicWaterfall.group);
 
-    // Steep wet rocky canyon drop-walls flanking the 18m plunge
-    const leftCliff = new THREE.Mesh(this.cliffWallDropGeo, this.cliffWallDropMat);
-    leftCliff.position.set(-12.2, -9.5, -5.0);
-    const rightCliff = new THREE.Mesh(this.cliffWallDropGeo, this.cliffWallDropMat);
-    rightCliff.position.set(12.2, -9.5, -5.0);
-
-    // Warning totems + colorful expedition pennants at the cliff edge
+    // Warning totems + colorful expedition pennants at the cliff edge (ZERO dark boxes!)
     const leftTotem = new THREE.Mesh(this.waterfallTotemGeo, this.waterfallTotemMat);
     leftTotem.position.set(-5.6, 1.7, 0.5);
     const rightTotem = new THREE.Mesh(this.waterfallTotemGeo, this.waterfallTotemMat);
@@ -1169,7 +1150,7 @@ export class RiverRushScene implements MiniGameScene {
     rightFlag.rotation.z = Math.PI / 2;
     rightFlag.position.set(5.1, 3.3, 0.5);
 
-    group.add(leftCliff, rightCliff, leftTotem, rightTotem, leftFlag, rightFlag);
+    group.add(leftTotem, rightTotem, leftFlag, rightFlag);
     group.position.set(this.getRiverOffsetX(zPos), 0, zPos);
     this.scene.add(group);
 
@@ -1320,6 +1301,30 @@ export class RiverRushScene implements MiniGameScene {
     }
   }
 
+  private emitVerticalWindStreak(): void {
+    const idx = this.sparkCursor;
+    this.sparkCursor = (this.sparkCursor + 1) % SPARK_POOL_SIZE;
+    const p = this.sparkPool[idx];
+    const side = Math.random() < 0.5 ? -1 : 1;
+    p.active = true;
+    p.x = this.raftLaneX + side * (2.2 + Math.random() * 4.0);
+    p.y = this.raftY - 6.5 - Math.random() * 4.5;
+    p.z = this.raftZ - 2.0 - Math.random() * 8.0;
+    p.vx = 0;
+    p.vy = 26.0 + Math.random() * 14.0; // Rushes bottom-to-top during the 18m plunge!
+    p.vz = this.speed * 0.25;
+    p.life = 0.42;
+    p.maxLife = 0.42;
+    p.baseScale = 0.52;
+    p.gravity = 0;
+    p.stretchZ = 1.0;
+    this.tmpColor.set('#e0f2fe');
+    this.sparkInstanced.setColorAt(idx, this.tmpColor);
+    if (this.sparkInstanced.instanceColor) {
+      this.sparkInstanced.instanceColor.needsUpdate = true;
+    }
+  }
+
   private emitSpeedline(): void {
     const idx = this.sparkCursor;
     this.sparkCursor = (this.sparkCursor + 1) % SPARK_POOL_SIZE;
@@ -1445,9 +1450,12 @@ export class RiverRushScene implements MiniGameScene {
     );
     this.water.mesh.position.x = this.getRiverOffsetX(-55) * 0.3;
 
-    // Position 2-tier upper & lower water surfaces cleanly around any active 18m waterfall!
+    // Position 2-tier upper & lower water surfaces + stepped terrain/foliage cleanly around active 18m waterfall!
     if (this.activeWaterfall && this.activeWaterfall.z > -150) {
       const wfZ = this.activeWaterfall.z;
+      // Stepped 18m canyon terrain & foliage drop cleanly at wfZ -> ZERO opaque floor blocking the abyss!
+      this.terrain.setWaterfallStep(wfZ, WATERFALL_DROP_HEIGHT);
+      this.foliage.setWaterfallStep(wfZ, WATERFALL_DROP_HEIGHT);
       // Upper river terminates cleanly at wfZ!
       this.water.mesh.position.z = wfZ + UPPER_WATER_LENGTH * 0.5;
       // Lower river basin visibly waits 18m below extending ahead of the cliff lip!
@@ -1455,10 +1463,12 @@ export class RiverRushScene implements MiniGameScene {
       this.lowerWater.mesh.position.set(
         this.water.mesh.position.x,
         -WATERFALL_DROP_HEIGHT - 0.05,
-        wfZ - LOWER_WATER_LENGTH * 0.5
+        wfZ - 4.0 - LOWER_WATER_LENGTH * 0.5
       );
       this.lowerWater.update(dt, waterFlow * 1.15, 1.15);
     } else {
+      this.terrain.setWaterfallStep(null);
+      this.foliage.setWaterfallStep(null);
       this.water.mesh.position.z = -104;
       this.lowerWater.mesh.visible = false;
     }
@@ -1495,7 +1505,7 @@ export class RiverRushScene implements MiniGameScene {
     this.actionCamera.update(dt, {
       targetX: this.raftLaneX * 0.58 + curvePreviewX * 0.35,
       targetY: this.raftY,
-      targetZ: 0,
+      targetZ: this.raftZ,
       leanX: pose.leanX,
       speedNorm: this.paused ? 0 : this.speed / 16,
       boostIntensity: boostEffect,
@@ -1635,15 +1645,29 @@ export class RiverRushScene implements MiniGameScene {
 
     if (this.inWaterfallDrop) {
       this.raftAirTime += dt;
-      // Slightly floatier gravity for epic hang-time over the 18m abyss
-      this.raftVy -= 17.5 * dt;
+      // 4-Phase plunge: lip hang-time (0..0.35s) pushes raft cleanly IN FRONT of cascade (-Z), then steep 18m drop!
+      const targetRaftZ = this.raftAirTime < 0.35 ? -2.1 : -2.6;
+      this.raftZ += (targetRaftZ - this.raftZ) * Math.min(1, dt * 6.5);
+      // Floaty hang-time at lip, then exhilarating acceleration down 18m
+      const grav = this.raftAirTime < 0.35 ? 11.5 : 19.5;
+      this.raftVy -= grav * dt;
       this.raftY += this.raftVy * dt;
 
+      // Vertical wind & spray speedlines rushing bottom-to-top during the drop!
+      if (this.raftAirTime >= 0.25) {
+        this.verticalWindAccum += dt * 42;
+        while (this.verticalWindAccum >= 1) {
+          this.verticalWindAccum -= 1;
+          this.emitVerticalWindStreak();
+        }
+      }
+
       if (this.raftY <= -WATERFALL_DROP_HEIGHT + waveBob) {
-        // SPLASHDOWN AT THE LOWER BASIN (y = -18m) -> SEAMLESS VERTICAL RESET!
+        // SPLASHDOWN AT THE LOWER BASIN (y = -18m) -> ATOMIC +18M RE-CENTERING!
         this.completeWaterfallSplashdown(waveBob);
       }
     } else if (this.raftAirborne) {
+      this.raftZ += (0 - this.raftZ) * Math.min(1, dt * 8);
       this.raftAirTime += dt;
       this.raftVy -= 20.5 * dt;
       this.raftY += this.raftVy * dt;
@@ -1666,6 +1690,7 @@ export class RiverRushScene implements MiniGameScene {
       }
     } else {
       this.raftY = waveBob;
+      this.raftZ += (0 - this.raftZ) * Math.min(1, dt * 8);
     }
 
     // Raft banking (roll) & pitch (nose dives dramatically during waterfall plunge!)
@@ -1684,7 +1709,7 @@ export class RiverRushScene implements MiniGameScene {
     this.raftRoll += (targetRoll - this.raftRoll) * Math.min(1, dt * 10);
     this.raftPitch += (targetPitch - this.raftPitch) * Math.min(1, dt * 10);
 
-    this.raftGroup.position.set(this.raftLaneX, this.raftY, 0);
+    this.raftGroup.position.set(this.raftLaneX, this.raftY, this.raftZ);
     this.raftGroup.rotation.set(this.raftPitch, -this.raftVx * 0.025, this.raftRoll);
 
     const glowMat = this.raftGlowStrip.material as THREE.MeshStandardMaterial;
@@ -1720,23 +1745,24 @@ export class RiverRushScene implements MiniGameScene {
       }
     }
 
-    // Scroll sculpted terrain, foliage/wildlife & side canyon waterfalls
+    // Scroll sculpted terrain, foliage/wildlife & side canyon waterfalls (terrain Y stays at 0 — GPU step handles 18m drop!)
     this.terrain.updateScroll(dz);
     const terrainOffsetX = this.getRiverOffsetX(-45) * 0.22;
-    const worldYOffset = this.inWaterfallDrop ? this.raftY * 0.55 : 0;
     this.terrain.group.position.x = terrainOffsetX;
-    this.terrain.group.position.y = worldYOffset;
+    this.terrain.group.position.y = 0;
     this.foliage.update(dt, dz);
     this.foliage.group.position.x = terrainOffsetX;
-    this.foliage.group.position.y = worldYOffset;
+    this.foliage.group.position.y = 0;
 
     for (let i = 0; i < this.sideWaterfalls.length; i++) {
       const sw = this.sideWaterfalls[i];
       sw.z += dz;
       if (sw.z > 20) sw.z -= 210;
+      const wfStepY =
+        this.activeWaterfall && sw.z < this.activeWaterfall.z - 5 ? -WATERFALL_DROP_HEIGHT : 0;
       sw.curtain.mesh.position.set(
         terrainOffsetX + sw.side * 12.2,
-        8.8 + worldYOffset,
+        8.8 + wfStepY,
         sw.z
       );
     }
@@ -1796,11 +1822,29 @@ export class RiverRushScene implements MiniGameScene {
     // Atomically shift vertical reference frame (+18m) so lower basin becomes y = 0 with ZERO visual pop!
     const deltaY = WATERFALL_DROP_HEIGHT;
     this.raftY = waveBob;
+    this.raftZ = 0;
     this.actionCamera.shiftVerticalFrame(deltaY);
+    this.terrain.setWaterfallStep(null);
+    this.foliage.setWaterfallStep(null);
     this.terrain.group.position.y = 0;
     this.foliage.group.position.y = 0;
 
-    // Remove the passed waterfall feature & restore full upper river at y = 0
+    // Shift any active lower-tier collectibles & particles by +18m so nothing pops or vanishes
+    for (let i = 0; i < this.collectibles.length; i++) {
+      const c = this.collectibles[i];
+      if (c.baseY < -4) {
+        c.baseY += deltaY;
+        c.y += deltaY;
+      }
+    }
+    for (let i = 0; i < SPRAY_POOL_SIZE; i++) {
+      if (this.sprayPool[i].active) this.sprayPool[i].y += deltaY;
+    }
+    for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+      if (this.sparkPool[i].active) this.sparkPool[i].y += deltaY;
+    }
+
+    // Remove the passed waterfall feature & restore full upper river at y = 0 (never reappears ahead!)
     if (this.activeWaterfall) {
       const idx = this.features.indexOf(this.activeWaterfall);
       if (idx !== -1) {
@@ -1833,7 +1877,11 @@ export class RiverRushScene implements MiniGameScene {
       const f = this.features[i];
       f.z += dz;
       const curveX = this.getRiverOffsetX(f.z);
-      f.group.position.set(curveX + f.laneX, 0, f.z);
+      const featureY =
+        f.kind !== 'waterfall' && this.activeWaterfall && f.z < this.activeWaterfall.z - 4
+          ? -WATERFALL_DROP_HEIGHT
+          : 0;
+      f.group.position.set(curveX + f.laneX, featureY, f.z);
 
       // Collect nearby rocks/driftwood for WaterSurface shader obstacle foam (zero allocations)
       if (

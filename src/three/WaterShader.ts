@@ -125,25 +125,25 @@ void main() {
   float edgeDist = abs(vUv.x - 0.5) * 2.0;
   float shallowFactor = smoothstep(0.28, 0.94, edgeDist);
 
-  // Visible sunlit riverbed & animated dual-layer underwater caustics
+  // Visible sunlit sandy-pebble riverbed & animated dual-layer underwater caustics
   vec2 bedUv = vec2(vWorldPos.x * 0.18, (vWorldPos.z - uFlowOffset * 0.92) * 0.16);
   float pebbles = texture2D(uNoiseTex, bedUv * 1.65).b;
-  vec3 bedColor = mix(vec3(0.04, 0.16, 0.22), vec3(0.16, 0.34, 0.30), pebbles * 0.65 + shallowFactor * 0.35);
+  vec3 bedColor = mix(vec3(0.08, 0.30, 0.40), vec3(0.24, 0.56, 0.54), pebbles * 0.65 + shallowFactor * 0.35);
 
   vec2 caustUv1 = bedUv * 1.15 + vec2(uTime * 0.05, -uTime * 0.09) + (n1.rg - 0.5) * 0.08;
   vec2 caustUv2 = bedUv * 1.75 + vec2(-uTime * 0.04, -uTime * 0.13) + (n2.gb - 0.5) * 0.08;
   float c1 = texture2D(uNoiseTex, caustUv1).b;
   float c2 = texture2D(uNoiseTex, caustUv2).b;
-  float causticWeb = pow(clamp(1.0 - abs(c1 - c2) * 3.4, 0.0, 1.0), 3.0);
-  float causticVisibility = (0.36 + shallowFactor * 0.64) * smoothstep(0.15, 0.85, max(dot(N, V), 0.0));
-  bedColor += vec3(0.32, 0.92, 0.86) * causticWeb * 0.58 * causticVisibility;
+  float causticWeb = pow(clamp(1.0 - abs(c1 - c2) * 3.4, 0.0, 1.0), 2.8);
+  float causticVisibility = (0.45 + shallowFactor * 0.55) * smoothstep(0.12, 0.85, max(dot(N, V), 0.0));
+  bedColor += vec3(0.45, 0.98, 0.94) * causticWeb * 0.75 * causticVisibility;
 
-  // Rich crystalline sapphire-teal center -> vibrant turquoise-emerald banks blended over riverbed
+  // Rich crystalline sunlit sapphire-teal center -> vibrant turquoise-emerald banks over riverbed
   vec3 surfaceTint = mix(uDeepColor, uMidColor, smoothstep(0.22, 0.80, ripple));
   surfaceTint = mix(surfaceTint, uShallowColor, shallowFactor * 0.82);
 
-  float bedBlend = clamp(0.24 + shallowFactor * 0.36, 0.0, 0.62);
-  vec3 waterCol = mix(surfaceTint, bedColor, bedBlend * (0.42 + causticWeb * 0.45));
+  float bedBlend = clamp(0.28 + shallowFactor * 0.36, 0.0, 0.64);
+  vec3 waterCol = mix(surfaceTint, bedColor, bedBlend * (0.48 + causticWeb * 0.48));
 
   // Subsurface emerald-turquoise glow on backlit wave crests
   float crestGlow = smoothstep(0.05, 0.34, vWaveHeight + (n2.g - 0.5) * 0.18);
@@ -278,13 +278,13 @@ export class WaterSurface {
         uWaveAmp: { value: isRapids ? 0.24 : 0.14 },
         uFoamIntensity: { value: isRapids ? 0.65 : 0.34 },
         uDeepColor: {
-          value: new THREE.Color(isRapids ? '#064e7a' : '#083b5c'),
+          value: new THREE.Color(isRapids ? '#06669c' : '#083b5c'),
         },
         uMidColor: {
-          value: new THREE.Color(isRapids ? '#0a7ea4' : '#0a6482'),
+          value: new THREE.Color(isRapids ? '#0ea5c8' : '#0a6482'),
         },
         uShallowColor: {
-          value: new THREE.Color(isRapids ? '#12b8b8' : '#14a8b0'),
+          value: new THREE.Color(isRapids ? '#22d3cc' : '#14a8b0'),
         },
         uFoamColor: {
           value: new THREE.Color('#f4fbff'),
@@ -423,18 +423,20 @@ void main() {
   float froth = s1.b * 0.5 + s2.b * 0.5;
 
   // Bright aerated crest at top lip & frothy mist skirt near plunge pool
-  float topCrest = smoothstep(0.78, 1.0, vUv.y);
-  float bottomMist = smoothstep(0.32, 0.0, vUv.y);
-  float foam = clamp(smoothstep(0.36, 0.78, streak * 0.65 + froth * 0.5) + topCrest * 0.65 + bottomMist * 0.75, 0.0, 1.0);
+  float topCrest = smoothstep(0.76, 1.0, vUv.y);
+  float bottomMist = smoothstep(0.34, 0.0, vUv.y);
+  float foam = clamp(smoothstep(0.32, 0.74, streak * 0.65 + froth * 0.55) + topCrest * 0.72 + bottomMist * 0.78, 0.0, 1.0);
 
+  // Self-lit radiant daylight waterfall palette so the vertical drop face never looks dark
   vec3 col = mix(uCoreColor, uFoamColor, foam);
-  col += uFoamColor * pow(foam, 3.0) * 0.25;
+  col += vec3(0.14, 0.24, 0.28) * (1.0 - foam * 0.5);
+  col += uFoamColor * pow(foam, 2.4) * 0.32;
 
   // Soft side edges & alpha-faded mist skirt at the bottom
-  float sideFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-  float bottomFade = smoothstep(0.0, 0.2, vUv.y);
-  float topFade = smoothstep(1.0, 0.95, vUv.y);
-  float alpha = sideFade * bottomFade * topFade * (0.68 + foam * 0.28) * uOpacity;
+  float sideFade = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
+  float bottomFade = smoothstep(0.0, 0.16, vUv.y);
+  float topFade = smoothstep(1.0, 0.96, vUv.y);
+  float alpha = sideFade * bottomFade * topFade * (0.76 + foam * 0.22) * uOpacity;
 
   gl_FragColor = vec4(col, alpha);
 
@@ -563,16 +565,16 @@ vec3 spectralColor(float t) {
 }
 
 void main() {
-  // RingGeometry maps UVs in polar-like coordinates around the arc
+  // Subtle atmospheric sun-mist rainbow (peak alpha strictly capped <= 0.22)
   vec2 centered = vUv - 0.5;
-  float r = length(centered) * 2.0; // inner ~0.68..outer 1.0
+  float r = length(centered) * 2.0;
   float band = clamp((r - 0.72) / 0.26, 0.0, 1.0);
-  float radialFade = sin(band * 3.14159265);
-  float arcFade = smoothstep(0.0, 0.22, vUv.y - 0.45);
-  float shimmer = 0.85 + 0.15 * sin(uTime * 1.8 + vUv.x * 6.0);
+  float radialFade = pow(sin(band * 3.14159265), 1.35);
+  float arcFade = smoothstep(0.0, 0.26, vUv.y - 0.48);
+  float shimmer = 0.88 + 0.12 * sin(uTime * 1.4 + vUv.x * 5.0);
 
   vec3 col = spectralColor(band);
-  float alpha = radialFade * arcFade * 0.34 * shimmer;
+  float alpha = min(0.22, radialFade * arcFade * 0.21 * shimmer);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -647,9 +649,9 @@ export class ParabolicWaterfallCascade {
           uNoiseTex: { value: this.noiseTex },
           uTime: { value: 0 },
           uScroll: { value: 0 },
-          uCoreColor: { value: new THREE.Color('#0891b2') },
-          uFoamColor: { value: new THREE.Color('#f4fdff') },
-          uOpacity: { value: 0.95 },
+          uCoreColor: { value: new THREE.Color('#38e8ff') },
+          uFoamColor: { value: new THREE.Color('#ffffff') },
+          uOpacity: { value: 0.98 },
         },
       ]),
       fog: true,
@@ -668,9 +670,9 @@ export class ParabolicWaterfallCascade {
           uNoiseTex: { value: this.noiseTex },
           uTime: { value: 0 },
           uScroll: { value: 0 },
-          uCoreColor: { value: new THREE.Color('#67e8f9') },
+          uCoreColor: { value: new THREE.Color('#a5f3fc') },
           uFoamColor: { value: new THREE.Color('#ffffff') },
-          uOpacity: { value: 0.45 },
+          uOpacity: { value: 0.54 },
         },
       ]),
       fog: true,
@@ -684,70 +686,70 @@ export class ParabolicWaterfallCascade {
     const veilMesh = new THREE.Mesh(veilGeo, this.veilMat);
     this.group.add(mainMesh, veilMesh);
 
-    // Churning white foaming crest lip at y=0, z=0
-    const lipGeo = new THREE.CapsuleGeometry(0.45, width * 0.92, 6, 16);
+    // Radiant white foaming crest lip at y=0, z=0
+    const lipGeo = new THREE.CapsuleGeometry(0.55, width * 0.94, 6, 16);
     lipGeo.rotateZ(Math.PI / 2);
     this.sharedGeos.push(lipGeo);
     const lipMat = new THREE.MeshBasicMaterial({
-      color: '#f0fdff',
+      color: '#ffffff',
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.94,
     });
     this.sharedMats.push(lipMat);
     const lipMesh = new THREE.Mesh(lipGeo, lipMat);
-    lipMesh.position.set(0, -0.05, -0.35);
+    lipMesh.position.set(0, -0.04, -0.32);
     this.group.add(lipMesh);
 
-    // Boiling plunge-pool foam ring at bottom basin (y = -dropHeight + 0.15, z = -forwardReach)
-    const poolGeo = new THREE.RingGeometry(width * 0.18, width * 0.64, 28);
+    // Wide boiling white plunge-pool foam ring at bottom basin (y = -dropHeight + 0.18)
+    const poolGeo = new THREE.RingGeometry(width * 0.14, width * 0.72, 32);
     poolGeo.rotateX(-Math.PI / 2);
     this.sharedGeos.push(poolGeo);
     const poolMat = new THREE.MeshBasicMaterial({
-      color: '#f4fdff',
+      color: '#ffffff',
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.82,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.sharedMats.push(poolMat);
     const poolMesh = new THREE.Mesh(poolGeo, poolMat);
-    poolMesh.scale.set(1.0, 1.0, 0.55);
+    poolMesh.scale.set(1.08, 1.0, 0.62);
     poolMesh.position.set(0, -dropHeight + 0.18, -forwardReach);
     this.group.add(poolMesh);
 
-    // Billowing rising mist & spray clouds at the plunge basin
-    const mistGeo = new THREE.PlaneGeometry(width * 0.42, width * 0.42);
+    // Billowing bright sunlit mist & spray clouds rising at the plunge basin
+    const mistGeo = new THREE.PlaneGeometry(width * 0.52, width * 0.52);
     this.sharedGeos.push(mistGeo);
     const mistMat = new THREE.MeshBasicMaterial({
       map: this.mistTex,
-      color: '#f0fdff',
+      color: '#f8feff',
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.6,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.sharedMats.push(mistMat);
 
-    const mistCount = 6;
+    const mistCount = 8;
     for (let i = 0; i < mistCount; i++) {
       const m = new THREE.Mesh(mistGeo, mistMat);
       const frac = mistCount > 1 ? i / (mistCount - 1) - 0.5 : 0;
-      const baseY = -dropHeight + 1.8 + (i % 3) * 1.1;
+      const baseY = -dropHeight + 2.2 + (i % 3) * 1.35;
       m.position.set(
-        frac * width * 0.85,
+        frac * width * 0.95,
         baseY,
-        -forwardReach - 0.6 + (i % 2) * 1.4
+        -forwardReach - 0.5 + (i % 2) * 1.6
       );
-      m.scale.setScalar(0.85 + (i % 3) * 0.25);
+      m.scale.setScalar(0.95 + (i % 3) * 0.28);
       this.group.add(m);
       this.mistMeshes.push({ mesh: m, baseY, phase: i * 1.15 });
     }
 
-    // Shimmering translucent Rainbow Arc glowing in the sunlit waterfall mist!
+    // Subtle atmospheric sun-mist rainbow arc offset high & to the side (never blocking center drop!)
     const rainbowGeo = new THREE.RingGeometry(
-      width * 0.42,
-      width * 0.58,
-      36,
+      width * 0.72,
+      width * 0.96,
+      40,
       1,
       0,
       Math.PI
@@ -766,8 +768,13 @@ export class ParabolicWaterfallCascade {
     });
     this.sharedMats.push(this.rainbowMat);
     const rainbowMesh = new THREE.Mesh(rainbowGeo, this.rainbowMat);
-    rainbowMesh.position.set(0, -dropHeight * 0.45, -forwardReach - 2.6);
-    rainbowMesh.rotation.y = 0.08;
+    rainbowMesh.position.set(
+      width * 0.36,
+      -dropHeight * 0.28,
+      -forwardReach - 6.0
+    );
+    rainbowMesh.rotation.y = -0.22;
+    rainbowMesh.rotation.z = -0.14;
     this.group.add(rainbowMesh);
   }
 

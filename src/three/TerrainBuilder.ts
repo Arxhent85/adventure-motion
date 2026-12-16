@@ -30,6 +30,18 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
+ * Shared 2-tier waterfall vertical step function (CPU & GPU exact match).
+ * - worldZ >= wfZ           ->  0            (upper canyon & upper river)
+ * - wfZ > worldZ > wfZ - 7  -> -dropHeight * smoothstep((wfZ - worldZ) / 7.0)
+ * - worldZ <= wfZ - 7       -> -dropHeight  (lower canyon & lower riverbed)
+ */
+export function waterfallStepY(worldZ: number, wfZ: number | null, dropHeight = 18): number {
+  if (wfZ === null) return 0;
+  const t = Math.max(0, Math.min(1, (wfZ - worldZ) / 7.0));
+  return -dropHeight * (t * t * (3 - 2 * t));
+}
+
+/**
  * Continuous, seamlessly scrolling sculpted canyon & gorge terrain.
  * Uses domain-warped periodic simplex-noise heightmaps, organic craggy cliff walls,
  * matte mineral PBR rock detail, and slope+altitude vertex-color biome blending.
@@ -51,6 +63,14 @@ export class CanyonTerrain {
 
   private readonly startZ = 24;
   private scrollAccum = 0;
+
+  private waterfallZ: number | null = null;
+  private waterfallDropHeight = 18;
+  private readonly waterfallUniforms = {
+    uHasWaterfall: { value: 0 },
+    uWaterfallZ: { value: -9999 },
+    uDropHeight: { value: 18 },
+  };
 
   constructor(options: CanyonTerrainOptions) {
     this.biome = options.biome;
@@ -79,12 +99,39 @@ export class CanyonTerrain {
       envMapIntensity: 0.22,
     });
 
+    this.material.customProgramCacheKey = () => 'canyon-terrain-waterfall-step-v1';
+    this.material.onBeforeCompile = (shader) => {
+      shader.uniforms.uHasWaterfall = this.waterfallUniforms.uHasWaterfall;
+      shader.uniforms.uWaterfallZ = this.waterfallUniforms.uWaterfallZ;
+      shader.uniforms.uDropHeight = this.waterfallUniforms.uDropHeight;
+
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+uniform float uHasWaterfall;
+uniform float uWaterfallZ;
+uniform float uDropHeight;`
+      );
+
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+{
+  float worldZ = (modelMatrix * vec4(transformed, 1.0)).z;
+  float wfT = clamp((uWaterfallZ - worldZ) / 7.0, 0.0, 1.0);
+  float wfDrop = uHasWaterfall * uDropHeight * (wfT * wfT * (3.0 - 2.0 * wfT));
+  transformed.y -= wfDrop;
+}`
+      );
+    };
+
     this.chunkGeo = this.buildChunkGeometry();
 
     // 2 seamlessly tiled chunks covering [startZ .. startZ - chunkLength * 2]
     for (let i = 0; i < 2; i++) {
       const mesh = new THREE.Mesh(this.chunkGeo, this.material);
       mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
       mesh.position.set(0, 0, this.startZ - i * this.chunkLength - this.chunkLength * 0.5);
       this.group.add(mesh);
       this.chunks.push(mesh);
@@ -288,10 +335,21 @@ export class CanyonTerrain {
     }
   }
 
+  public setWaterfallStep(wfZ: number | null, dropHeight = 18): void {
+    this.waterfallZ = wfZ;
+    this.waterfallDropHeight = dropHeight;
+    this.waterfallUniforms.uHasWaterfall.value = wfZ === null ? 0 : 1;
+    this.waterfallUniforms.uWaterfallZ.value = wfZ === null ? -9999 : wfZ;
+    this.waterfallUniforms.uDropHeight.value = dropHeight;
+  }
+
   public getHeightAt(x: number, z: number): number {
     const rawLocal = (this.startZ - z + this.scrollAccum) % this.chunkLength;
     const localZ = rawLocal < 0 ? rawLocal + this.chunkLength : rawLocal;
-    return this.computeLocalHeight(x, localZ);
+    return (
+      this.computeLocalHeight(x, localZ) +
+      waterfallStepY(z, this.waterfallZ, this.waterfallDropHeight)
+    );
   }
 
   public dispose(): void {

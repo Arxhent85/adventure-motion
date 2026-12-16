@@ -4,6 +4,7 @@ import {
   createSoftGlowTexture,
   type PbrTextureSet,
 } from './ProceduralTextures';
+import { waterfallStepY } from './TerrainBuilder';
 
 export type FoliageTheme = 'canyon' | 'tropical-river';
 
@@ -187,6 +188,9 @@ export class FoliageField {
   private readonly tmpColor = new THREE.Color();
   private elapsed = 0;
 
+  private waterfallZ: number | null = null;
+  private waterfallDropHeight = 18;
+
   constructor(options: FoliageFieldOptions) {
     this.theme = options.theme;
     this.spanLength = Math.max(140, options.length);
@@ -233,7 +237,19 @@ export class FoliageField {
   }
 
   private sampleGroundY(x: number, z: number, fallbackY: number): number {
-    return this.getHeightAt ? this.getHeightAt(x, z) : fallbackY;
+    if (this.getHeightAt) {
+      return this.getHeightAt(x, z);
+    }
+    return fallbackY + waterfallStepY(z, this.waterfallZ, this.waterfallDropHeight);
+  }
+
+  public setWaterfallStep(wfZ: number | null, dropHeight = 18): void {
+    const changed = this.waterfallZ !== wfZ || this.waterfallDropHeight !== dropHeight;
+    this.waterfallZ = wfZ;
+    this.waterfallDropHeight = dropHeight;
+    if (changed) {
+      this.updateGroundedProps(0);
+    }
   }
 
   private buildTrees(count: number): void {
@@ -282,6 +298,10 @@ export class FoliageField {
     this.canopy1Instanced = new THREE.InstancedMesh(canopyGeo, canopyMat1, count);
     this.canopy2Instanced = new THREE.InstancedMesh(canopyGeo, canopyMat2, count);
     this.canopy3Instanced = new THREE.InstancedMesh(canopyGeo, canopyMat3, count);
+    this.trunkInstanced.frustumCulled = false;
+    this.canopy1Instanced.frustumCulled = false;
+    this.canopy2Instanced.frustumCulled = false;
+    this.canopy3Instanced.frustumCulled = false;
 
     const palette =
       this.theme === 'canyon'
@@ -339,6 +359,7 @@ export class FoliageField {
       })
     );
     this.boulderInstanced = new THREE.InstancedMesh(geo, mat, count);
+    this.boulderInstanced.frustumCulled = false;
 
     const palette =
       this.theme === 'canyon'
@@ -387,6 +408,7 @@ export class FoliageField {
       })
     );
     this.grassInstanced = new THREE.InstancedMesh(geo, mat, count);
+    this.grassInstanced.frustumCulled = false;
 
     const palette =
       this.theme === 'canyon'
@@ -528,15 +550,16 @@ export class FoliageField {
     this.group.add(this.motesPoints);
   }
 
-  public update(dt: number, dz: number): void {
-    this.elapsed += dt;
+  private updateGroundedProps(dz: number): void {
     const isTropical = this.theme === 'tropical-river';
 
     // 1. Update multi-tier trees grounded on terrain (sunk -0.65 so zero trunks float on slopes!)
     for (let i = 0; i < this.treeSlots.length; i++) {
       const s = this.treeSlots[i];
-      s.z += dz;
-      if (s.z > 20) s.z -= this.spanLength;
+      if (dz !== 0) {
+        s.z += dz;
+        if (s.z > 20) s.z -= this.spanLength;
+      }
       const baseX = this.getCurveX(s.z) + s.side * s.offsetX;
       const groundY = this.sampleGroundY(baseX, s.z, s.y) - 0.65;
       const sway = Math.sin(this.elapsed * 1.9 + s.phase) * 0.032;
@@ -604,8 +627,10 @@ export class FoliageField {
     // 2. Update boulders (sunk deeper into terrain slope so zero float!)
     for (let i = 0; i < this.boulderSlots.length; i++) {
       const s = this.boulderSlots[i];
-      s.z += dz;
-      if (s.z > 18) s.z -= this.spanLength;
+      if (dz !== 0) {
+        s.z += dz;
+        if (s.z > 18) s.z -= this.spanLength;
+      }
       const bx = this.getCurveX(s.z) + s.side * s.offsetX;
       const groundY = this.sampleGroundY(bx, s.z, s.y);
       this.dummy.position.set(bx, groundY - 0.5 * s.scaleY, s.z);
@@ -619,13 +644,16 @@ export class FoliageField {
     // 3. Update wind-swaying multi-blade grass tufts (strictly grounded on dry bank terrain!)
     for (let i = 0; i < this.grassSlots.length; i++) {
       const s = this.grassSlots[i];
-      s.z += dz;
-      if (s.z > 16) s.z -= this.spanLength;
+      if (dz !== 0) {
+        s.z += dz;
+        if (s.z > 16) s.z -= this.spanLength;
+      }
       const gx = this.getCurveX(s.z) + s.side * s.offsetX;
       const groundY = this.sampleGroundY(gx, s.z, s.y);
+      const stepY = waterfallStepY(s.z, this.waterfallZ, this.waterfallDropHeight);
 
-      // Hide any tuft that would fall below waterline in tropical-river
-      if (isTropical && groundY < 0.35) {
+      // Hide any tuft that would fall below waterline on upper or lower stepped tier
+      if (isTropical && groundY < stepY + 0.35) {
         this.dummy.position.set(gx, -50, s.z);
         this.dummy.scale.setScalar(0.001);
       } else {
@@ -638,6 +666,11 @@ export class FoliageField {
       this.grassInstanced.setMatrixAt(i, this.dummy.matrix);
     }
     this.grassInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  public update(dt: number, dz: number): void {
+    this.elapsed += dt;
+    this.updateGroundedProps(dz);
 
     // 4. Update hero rocky canyon stone arches
     if (this.archInstanced) {

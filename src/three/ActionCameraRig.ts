@@ -116,17 +116,19 @@ export class ActionCameraRig {
     const boost = Math.max(0, Math.min(1, state.boostIntensity));
     const speedNorm = Math.max(0, Math.min(1.8, state.speedNorm));
 
-    // Desired camera position (lifts slightly and pulls slightly closer over waterfall abyss)
+    // Desired camera position (lifts cleanly above & behind raft over waterfall abyss — never clips cliff lip!)
+    const rawDesiredY =
+      state.targetY + this.followOffset.y + airborneY * 0.35 + lookDown * 1.85;
     this.desiredPos.set(
       state.targetX + this.followOffset.x,
-      state.targetY + this.followOffset.y + airborneY * 0.35 + lookDown * 1.35,
-      targetZ + this.followOffset.z + boost * 0.48 - lookDown * 0.55
+      Math.max(state.targetY + 2.4, rawDesiredY),
+      targetZ + this.followOffset.z + boost * 0.48 + lookDown * 0.6
     );
 
-    // Desired look target (tilts dramatically down into the abyss during waterfall approach/drop)
+    // Desired look target (tilts dramatically down into the bright lower basin during waterfall approach/drop)
     this.desiredLook.set(
       state.targetX * 0.52 + this.lookOffset.x,
-      state.targetY + this.lookOffset.y + airborneY * 0.22 - lookDown * 9.8,
+      state.targetY + this.lookOffset.y + airborneY * 0.22 - lookDown * 10.5,
       targetZ + this.lookOffset.z
     );
 
@@ -190,10 +192,11 @@ export class ActionCameraRig {
       this.thudStrength = 0;
     }
 
-    // Apply position & lookAt
+    // Apply position & lookAt (enforce safe clearance above targetY so camera never clips terrain/lip)
+    const finalY = Math.max(state.targetY + 2.4, this.currentPos.y + shakeY);
     this.camera.position.set(
       this.currentPos.x + shakeX,
-      this.currentPos.y + shakeY,
+      finalY,
       this.currentPos.z
     );
     this.camera.lookAt(this.currentLook);
@@ -203,10 +206,10 @@ export class ActionCameraRig {
     this.currentBank += (targetBank - this.currentBank) * Math.min(1, clampedDt * 7.5);
     this.camera.rotation.z += this.currentBank + impactRoll;
 
-    // Adrenaline FOV pump (boost + high speed + waterfall drop)
+    // Adrenaline FOV pump (boost + high speed + waterfall drop +10 deg!)
     const speedFov = Math.max(0, speedNorm - 0.85) * 4.5;
     const targetFov =
-      this.baseFov + boost * this.boostFovDelta + speedFov + lookDown * 6.5;
+      this.baseFov + boost * this.boostFovDelta + speedFov + lookDown * 10.0;
     if (Math.abs(this.currentFov - targetFov) > 0.04) {
       this.currentFov += (targetFov - this.currentFov) * Math.min(1, clampedDt * 5.8);
       this.camera.fov = this.currentFov;

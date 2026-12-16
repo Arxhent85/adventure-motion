@@ -132,18 +132,18 @@ export class GraphicsPipeline {
     const isMobile = detectMobileDevice();
     this.maxDpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2);
 
-    // Crisp PBR rendering & soft shadows
+    // Crisp PBR rendering & soft shadows (luminous daylight exposure without crushing darks)
     this.renderer.setPixelRatio(this.maxDpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
 
-    // Refined selective bloom defaults: luminous highlights, never blown-out
-    this.baseBloomIntensity = options.bloomIntensity ?? 0.54;
-    this.baseVignetteDarkness = options.vignetteDarkness ?? 0.28;
+    // Refined selective bloom defaults: luminous waterfall foam & highlights, never blown-out
+    this.baseBloomIntensity = options.bloomIntensity ?? 0.52;
+    this.baseVignetteDarkness = options.vignetteDarkness ?? 0.26;
 
-    const bloomThreshold = options.bloomThreshold ?? 0.95;
+    const bloomThreshold = options.bloomThreshold ?? 0.96;
     const enableChromatic = options.chromaticAberration !== false;
     const multisampling = options.multisampling ?? (isMobile ? 0 : 4);
 

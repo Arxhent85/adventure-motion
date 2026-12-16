@@ -143,6 +143,14 @@ export class AvatarRig {
   private pLAk = new THREE.Vector3();
   private pRAk = new THREE.Vector3();
 
+  // Damped live-camera limb targets (zero allocations, guarantees zero limb detachment)
+  private smoothLElb = new THREE.Vector3();
+  private smoothLWri = new THREE.Vector3();
+  private smoothRElb = new THREE.Vector3();
+  private smoothRWri = new THREE.Vector3();
+  private tmpLmDir = new THREE.Vector3();
+  private hasSmoothLimbs = false;
+
   // Materials
   private shirtMat: THREE.MeshStandardMaterial;
   private pantsMat: THREE.MeshStandardMaterial;
@@ -918,19 +926,6 @@ export class AvatarRig {
     seg.mesh.scale.set(1, len * 0.72, 1);
   }
 
-  private lmToLocal(
-    lm: { x: number; y: number; z: number },
-    centerX: number,
-    baseY: number,
-    scale: number,
-    out: THREE.Vector3
-  ): THREE.Vector3 {
-    const x = (lm.x - centerX) * scale;
-    const y = Math.max(0.08, (baseY - lm.y) * scale);
-    const z = Math.max(-0.35, Math.min(0.35, lm.z * scale * 0.35));
-    return out.set(x, y, z);
-  }
-
   private updateReactions(dt: number, armsSpread: boolean): void {
     this.animTime += dt;
 
@@ -1140,17 +1135,27 @@ export class AvatarRig {
     );
   }
 
-  private clampLimbLength(
+  /**
+   * Computes a direction-only bone endpoint strictly rooted at `parent` with exact `boneLen`
+   * from two MediaPipe landmarks. Guarantees limbs can NEVER detach or stretch!
+   */
+  private placeBoneFromLandmarks(
     parent: THREE.Vector3,
-    child: THREE.Vector3,
-    maxLength: number
+    lmFrom: { x: number; y: number; z: number },
+    lmTo: { x: number; y: number; z: number },
+    boneLen: number,
+    out: THREE.Vector3
   ): void {
-    this.tmpDir.subVectors(child, parent);
-    const len = this.tmpDir.length();
-    if (len > maxLength && len > 0.0001) {
-      this.tmpDir.multiplyScalar(maxLength / len);
-      child.addVectors(parent, this.tmpDir);
+    const dx = lmTo.x - lmFrom.x;
+    const dy = -(lmTo.y - lmFrom.y); // MediaPipe Y is top-down -> Three.js Y is up
+    const dz = Math.max(-0.4, Math.min(0.4, (lmTo.z - lmFrom.z) * 0.45));
+    this.tmpLmDir.set(dx, dy, dz);
+    if (this.tmpLmDir.lengthSq() < 0.0001) {
+      this.tmpLmDir.set(0, -1, 0);
+    } else {
+      this.tmpLmDir.normalize();
     }
+    out.copy(parent).addScaledVector(this.tmpLmDir, boneLen);
   }
 
   public updateFromPose(
@@ -1176,47 +1181,103 @@ export class AvatarRig {
       return;
     }
 
-    // In Demo Mode (or when no webcam skeleton is detected), use the crisp expressive
-    // procedural hero rig so mouse-cursor demo landmarks never stretch an arm across the body!
+    // 1. Always compute the rigid, grounded Pelvis -> Torso -> Shoulders/Head baseline first.
+    // This guarantees head, torso, backpack, shoulders, and hips can NEVER separate!
+    this.applyProceduralPose(pose);
+
     const lms = pose.landmarks;
     if (pose.demoMode || !pose.detected || lms.length < 29) {
-      this.applyProceduralPose(pose);
+      this.hasSmoothLimbs = false;
       this.updateScarfRibbon(safeDt, pose.duckAmount);
       return;
     }
 
+    // Fixed anatomical bone lengths
+    const UPPER_ARM_LEN = 0.28;
+    const FOREARM_LEN = 0.26;
+    const THIGH_LEN = 0.40;
+    const SHIN_LEN = 0.38;
+    const damp = Math.min(1, safeDt * 14);
+
+    const lSh = lms[LM.LEFT_SHOULDER];
+    const rSh = lms[LM.RIGHT_SHOULDER];
+    const lElb = lms[LM.LEFT_ELBOW];
+    const rElb = lms[LM.RIGHT_ELBOW];
+    const lWri = lms[LM.LEFT_WRIST];
+    const rWri = lms[LM.RIGHT_WRIST];
     const lHip = lms[LM.LEFT_HIP];
     const rHip = lms[LM.RIGHT_HIP];
+    const lKnee = lms[LM.LEFT_KNEE];
+    const rKnee = lms[LM.RIGHT_KNEE];
     const lAnk = lms[LM.LEFT_ANKLE];
     const rAnk = lms[LM.RIGHT_ANKLE];
 
-    const centerX = (lHip.x + rHip.x) * 0.5;
-    const footY = Math.max(lAnk.y, rAnk.y, 0.78);
-    const scale = 2.05;
+    // 2. Drive Left & Right Arms strictly via normalized landmark directions * fixed bone lengths
+    // rooted at rigid shoulder anchors pLSh / pRSh (falling back smoothly to procedural pose if occluded)
+    if (lSh.visibility >= 0.45 && lElb.visibility >= 0.45) {
+      this.placeBoneFromLandmarks(this.pLSh, lSh, lElb, UPPER_ARM_LEN, this.tmpA);
+      if (lWri.visibility >= 0.45) {
+        this.placeBoneFromLandmarks(this.tmpA, lElb, lWri, FOREARM_LEN, this.tmpB);
+      } else {
+        this.tmpB.copy(this.pLWri);
+      }
+      if (!this.hasSmoothLimbs) {
+        this.smoothLElb.copy(this.tmpA);
+        this.smoothLWri.copy(this.tmpB);
+      } else {
+        this.smoothLElb.lerp(this.tmpA, damp);
+        this.smoothLWri.lerp(this.tmpB, damp);
+      }
+      this.pLElb.copy(this.smoothLElb);
+      this.pLWri.copy(this.smoothLWri);
+    } else {
+      this.smoothLElb.copy(this.pLElb);
+      this.smoothLWri.copy(this.pLWri);
+    }
 
-    this.lmToLocal(lms[LM.NOSE], centerX, footY, scale, this.pNose);
-    this.lmToLocal(lms[LM.LEFT_SHOULDER], centerX, footY, scale, this.pLSh);
-    this.lmToLocal(lms[LM.RIGHT_SHOULDER], centerX, footY, scale, this.pRSh);
-    this.lmToLocal(lms[LM.LEFT_ELBOW], centerX, footY, scale, this.pLElb);
-    this.lmToLocal(lms[LM.RIGHT_ELBOW], centerX, footY, scale, this.pRElb);
-    this.lmToLocal(lms[LM.LEFT_WRIST], centerX, footY, scale, this.pLWri);
-    this.lmToLocal(lms[LM.RIGHT_WRIST], centerX, footY, scale, this.pRWri);
-    this.lmToLocal(lms[LM.LEFT_HIP], centerX, footY, scale, this.pLHp);
-    this.lmToLocal(lms[LM.RIGHT_HIP], centerX, footY, scale, this.pRHp);
-    this.lmToLocal(lms[LM.LEFT_KNEE], centerX, footY, scale, this.pLKn);
-    this.lmToLocal(lms[LM.RIGHT_KNEE], centerX, footY, scale, this.pRKn);
-    this.lmToLocal(lms[LM.LEFT_ANKLE], centerX, footY, scale, this.pLAk);
-    this.lmToLocal(lms[LM.RIGHT_ANKLE], centerX, footY, scale, this.pRAk);
+    if (rSh.visibility >= 0.45 && rElb.visibility >= 0.45) {
+      this.placeBoneFromLandmarks(this.pRSh, rSh, rElb, UPPER_ARM_LEN, this.tmpA);
+      if (rWri.visibility >= 0.45) {
+        this.placeBoneFromLandmarks(this.tmpA, rElb, rWri, FOREARM_LEN, this.tmpB);
+      } else {
+        this.tmpB.copy(this.pRWri);
+      }
+      if (!this.hasSmoothLimbs) {
+        this.smoothRElb.copy(this.tmpA);
+        this.smoothRWri.copy(this.tmpB);
+      } else {
+        this.smoothRElb.lerp(this.tmpA, damp);
+        this.smoothRWri.lerp(this.tmpB, damp);
+      }
+      this.pRElb.copy(this.smoothRElb);
+      this.pRWri.copy(this.smoothRWri);
+    } else {
+      this.smoothRElb.copy(this.pRElb);
+      this.smoothRWri.copy(this.pRWri);
+    }
+    this.hasSmoothLimbs = true;
 
-    // Clamp anatomical limb lengths so noisy webcam frames never stretch limbs
-    this.clampLimbLength(this.pLSh, this.pLElb, 0.36);
-    this.clampLimbLength(this.pLElb, this.pLWri, 0.34);
-    this.clampLimbLength(this.pRSh, this.pRElb, 0.36);
-    this.clampLimbLength(this.pRElb, this.pRWri, 0.34);
-    this.clampLimbLength(this.pLHp, this.pLKn, 0.48);
-    this.clampLimbLength(this.pLKn, this.pLAk, 0.46);
-    this.clampLimbLength(this.pRHp, this.pRKn, 0.48);
-    this.clampLimbLength(this.pRKn, this.pRAk, 0.46);
+    // 3. Legs: use grounded procedural stance legs whenever ducking OR any lower-body landmark
+    // has visibility < 0.55 (common on iPad/table cameras!). Otherwise use strict fixed-bone FK.
+    const legsVisible =
+      pose.stance !== 'ducking' &&
+      Math.min(
+        lHip.visibility,
+        rHip.visibility,
+        lKnee.visibility,
+        rKnee.visibility,
+        lAnk.visibility,
+        rAnk.visibility
+      ) >= 0.55;
+
+    if (legsVisible) {
+      this.placeBoneFromLandmarks(this.pLHp, lHip, lKnee, THIGH_LEN, this.pLKn);
+      this.placeBoneFromLandmarks(this.pLKn, lKnee, lAnk, SHIN_LEN, this.pLAk);
+      this.placeBoneFromLandmarks(this.pRHp, rHip, rKnee, THIGH_LEN, this.pRKn);
+      this.placeBoneFromLandmarks(this.pRKn, rKnee, rAnk, SHIN_LEN, this.pRAk);
+      this.pLAk.y = Math.max(0.06, this.pLAk.y);
+      this.pRAk.y = Math.max(0.06, this.pRAk.y);
+    }
 
     if (this.mode === 'raft') {
       const balanceBias = this.currentRoll * 0.14;
