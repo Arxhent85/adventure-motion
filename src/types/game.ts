@@ -43,6 +43,8 @@ export const DIFFICULTY_LABELS: Record<TrackDifficulty, string> = {
 
 export type Stance = 'standing' | 'ducking' | 'jumping';
 
+export type SwimState = 'sinking' | 'swimming' | 'hovering' | 'diving';
+
 export type CameraFacing = 'user' | 'environment';
 
 export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold' | 'platinum';
@@ -93,6 +95,10 @@ export interface PoseState {
     y: number;
     hand: 'left' | 'right' | 'none';
   };
+  /** True once the right-hand menu cursor anchor is calibrated/synced */
+  cursorSynced?: boolean;
+  /** Relative offset from right-hand cursor anchor */
+  cursorAnchor?: { dx: number; dy: number } | null;
   // Pause gesture: left hand raised & held out to side
   pauseGestureActive: boolean;
   // Normalized 5-point body hit positions (-1..1 X, 0..1 Y)
@@ -107,6 +113,12 @@ export interface PoseState {
   flapImpulse?: number;
   /** Arms held out to sides for Zero-G hover in Raumknall */
   hoverSpread?: boolean;
+  /** Zero-G swim forward/backward thrust (-1..+1: < 0 forward deeper into room, > 0 backward toward camera) */
+  swimThrustZ?: number;
+  /** Zero-G upward swim lift (0..1) from alternating/sync arm swings */
+  swimLiftY?: number;
+  /** Current Zero-G swimming state */
+  swimState?: SwimState;
   trackingFps: number;
 }
 

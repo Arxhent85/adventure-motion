@@ -32,6 +32,7 @@ import {
   toggleFullscreen,
 } from '../utils/fullscreen';
 import { soundEngine } from '../audio/SoundEngine';
+import { poseEngine } from '../tracking/PoseEngine';
 import { CameraPiP } from './CameraPiP';
 import { CameraLensOverlay } from './CameraLensOverlay';
 
@@ -512,19 +513,39 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
                 </span>
               </>
             ) : activeDiscipline === 'space-pop' ? (
-              <>
-                <span>
-                  <strong className="text-[#c084fc]">Flügelschlag:</strong> Aufsteigen
-                </span>
-                <span>•</span>
-                <span>
-                  <strong className="text-[#7ed6ff]">Arme ausbreiten:</strong> Schweben
-                </span>
-                <span>•</span>
-                <span>
-                  <strong className="text-[#ffe36e]">Vor/Zurück:</strong> Tiefe!
-                </span>
-              </>
+              poseEngine.isDemoMode() ? (
+                <>
+                  <span>
+                    <strong className="text-[#c084fc]">W/S:</strong> Vor/Zurück
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <strong className="text-[#7ed6ff]">Space:</strong> Hoch
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <strong className="text-[#ffe36e]">Shift:</strong> Schweben
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    <strong className="text-[#c084fc]">Schwingen:</strong> Hoch
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <strong className="text-[#7ed6ff]">Brustschwimmen:</strong> Vor
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <strong className="text-[#ffe36e]">Zurückrudern:</strong> Zurück
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <strong className="text-[#f5e6c4]">Still:</strong> Sinken
+                  </span>
+                </>
+              )
             ) : (
               <>
                 <span>
@@ -565,6 +586,11 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
                 <h2 className="adv-title-emboss text-3xl sm:text-4xl text-[#fff8e6] mt-0.5">
                   PAUSE
                 </h2>
+                {!poseEngine.isDemoMode() && (
+                  <p className="text-[11px] font-extrabold text-[#ffe36e]/90 mt-1">
+                    Rechte Hand heben zum Steuern
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-2.5 sm:gap-3">

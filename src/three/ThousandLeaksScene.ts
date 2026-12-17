@@ -683,10 +683,10 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
 
-    // Bright Sunlit Tropical Coral Lagoon Scene
+    // Bright Sunlit Tropical Coral Lagoon Scene (crisp clarity, lower fog for coral & creature pop)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0ea5d9);
-    this.scene.fog = new THREE.FogExp2(0x107da8, 0.018);
+    this.scene.background = new THREE.Color(0x0b96cc);
+    this.scene.fog = new THREE.FogExp2(0x0d749c, 0.0135);
 
     // Camera
     const fov = this.isSplitscreen ? 60 : 54;
@@ -881,22 +881,22 @@ export class ThousandLeaksScene implements MiniGameScene {
   }
 
   private buildLighting(): void {
-    // Bright sunlit tropical lagoon hemisphere lighting
-    const hemi = new THREE.HemisphereLight(0xbaf6ff, 0x2a7a96, 1.85);
+    // Balanced sunlit tropical lagoon hemisphere (crisp light/shadow separation)
+    const hemi = new THREE.HemisphereLight(0xbaf6ff, 0x16536b, 1.15);
     this.scene.add(hemi);
 
-    // Golden sunlight piercing from ocean surface above
-    const sunDown = new THREE.DirectionalLight(0xfffbeb, 2.35);
+    // Strong golden sunlight piercing from ocean surface above
+    const sunDown = new THREE.DirectionalLight(0xfffbeb, 2.75);
     sunDown.position.set(5, 16, 4);
     this.scene.add(sunDown);
 
     // Warm Nautilus brass cabin lamp
-    const cabinLight = new THREE.PointLight(0xfde68a, 1.5, 8.5, 1.5);
+    const cabinLight = new THREE.PointLight(0xfde68a, 1.65, 8.5, 1.5);
     cabinLight.position.set(0, 2.48, 0.45);
     this.scene.add(cabinLight);
 
     // Bright turquoise lagoon bounce from front
-    const lagoonBounce = new THREE.PointLight(0x38e8ff, 1.85, 16, 1.3);
+    const lagoonBounce = new THREE.PointLight(0x38e8ff, 1.95, 16, 1.3);
     lagoonBounce.position.set(0, 1.7, -3.8);
     this.scene.add(lagoonBounce);
   }
@@ -1252,16 +1252,16 @@ export class ThousandLeaksScene implements MiniGameScene {
 
     const brassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xd99b42,
-        metalness: 0.76,
-        roughness: 0.28,
+        color: 0xe6a63e,
+        metalness: 0.86,
+        roughness: 0.19,
       })
     );
     const darkSteelMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x33485c,
-        metalness: 0.68,
-        roughness: 0.38,
+        color: 0x1e2c3a,
+        metalness: 0.78,
+        roughness: 0.3,
       })
     );
     const floorMat = this.trackMat(

@@ -57,6 +57,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
   const is2P = playerMode === 2;
   const [p1Detected, setP1Detected] = useState(false);
   const [p2Detected, setP2Detected] = useState(false);
+  const [handSynced, setHandSynced] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
   const [done, setDone] = useState(false);
 
@@ -77,6 +78,9 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
 
       setP1Detected(p1Pose.detected);
       setP2Detected(Boolean(p2Pose?.detected));
+      if (!p1Pose.demoMode && p1Pose.cursorSynced) {
+        setHandSynced(true);
+      }
 
       if (done) return;
 
@@ -89,6 +93,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
         setHoldProgress(pct);
         if (pct >= 1) {
           poseEngine.calibrate();
+          poseEngine.syncHandAnchor(0);
           soundEngine.playSelect();
           setDone(true);
           window.setTimeout(() => {
@@ -106,6 +111,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
 
   const handleManualCalibrate = () => {
     poseEngine.calibrate();
+    poseEngine.syncHandAnchor(0);
     soundEngine.playSelect();
     onComplete();
   };
@@ -259,13 +265,19 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
               <span className="adv-stamp adv-stamp-sky">
                 {is2P ? '2P KAMERA-CHECK' : 'KAMERA-CHECK'}
               </span>
+              {handSynced && !poseEngine.isDemoMode() && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] sm:text-xs font-black tracking-wide shadow">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Rechte Hand synchronisiert!</span>
+                </span>
+              )}
               <p
                 className="text-[#3b200c] font-bold leading-snug"
                 style={{ fontSize: 'clamp(0.74rem, 2vh, 0.98rem)' }}
               >
                 {is2P
-                  ? 'Spieler 1 steht links, Spieler 2 rechts — Kopf & Arme gut sichtbar für exaktes 2P-Tracking.'
-                  : 'Kopf und Beine sollten sichtbar sein, damit Ducken & Springen exakt erkannt werden.'}
+                  ? 'Spieler 1 steht links, Spieler 2 rechts — rechte Hand kurz heben für Menü-Steuerung.'
+                  : 'Kopf & Beine sichtbar halten — rechte Hand kurz nach vorn heben synchronisiert den Menü-Cursor.'}
               </p>
             </div>
 

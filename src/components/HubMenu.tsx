@@ -348,7 +348,11 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                 </span>
               </div>
               <div className="text-[10px] sm:text-xs font-bold text-[#f5e6c4] truncate mt-0.5">
-                {playerMode === 2 ? '2-Spieler-Team bereit!' : selectedAvatar.tagline}
+                {!poseEngine.isDemoMode()
+                  ? 'Rechte Hand heben zum Steuern'
+                  : playerMode === 2
+                    ? '2-Spieler-Team bereit!'
+                    : selectedAvatar.tagline}
               </div>
             </div>
           </div>

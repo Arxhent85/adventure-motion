@@ -243,12 +243,15 @@ function createSandstoneWallTexture(): THREE.CanvasTexture {
         ctx.fillRect(x + offset + 3, y + 3, 122, rowH - 6);
 
         // Warm sunlit bevel highlight on top-left of each stone
-        ctx.fillStyle = 'rgba(255, 248, 225, 0.28)';
-        ctx.fillRect(x + offset + 3, y + 3, 122, 5);
+        ctx.fillStyle = 'rgba(255, 248, 225, 0.38)';
+        ctx.fillRect(x + offset + 3, y + 3, 122, 6);
+        // Dark lower-right stone bevel shadow for chiseled depth
+        ctx.fillStyle = 'rgba(92, 54, 22, 0.28)';
+        ctx.fillRect(x + offset + 3, y + rowH - 6, 122, 3);
       }
-      // Mortar groove
-      ctx.fillStyle = 'rgba(138, 92, 46, 0.34)';
-      ctx.fillRect(0, y, 512, 3);
+      // Deep mortar groove
+      ctx.fillStyle = 'rgba(96, 56, 22, 0.56)';
+      ctx.fillRect(0, y, 512, 4);
     }
 
     // Subtle stone grain speckles
@@ -644,12 +647,12 @@ export class RallyBallScene implements MiniGameScene {
   // -------------------------------------------------------------------------
 
   private buildLighting(): void {
-    // Bright Mediterranean daylight hemisphere
-    const hemi = new THREE.HemisphereLight('#e0f2fe', '#c2854b', 1.25);
+    // Crisp Mediterranean daylight hemisphere (lower flat fill for strong sun/shadow contrast)
+    const hemi = new THREE.HemisphereLight('#d0efff', '#8f592c', 0.68);
     this.scene.add(hemi);
 
-    // Warm golden sunlight streaming from above & right
-    const sun = new THREE.DirectionalLight('#fffbeb', 1.85);
+    // Strong warm golden sunlight streaming from above & right
+    const sun = new THREE.DirectionalLight('#fffbeb', 2.35);
     sun.position.set(7.5, 16.0, 5.0);
     if (!this.isSplitscreen) {
       sun.castShadow = true;
@@ -740,18 +743,36 @@ export class RallyBallScene implements MiniGameScene {
     // 3. Carved Heavy Timber Crossbeams & Sequential Depth Corridor Arches
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#6b3e22',
-        roughness: 0.78,
-        metalness: 0.05,
+        color: '#4e2b15',
+        roughness: 0.74,
+        metalness: 0.08,
       })
     );
     const brassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#d97706',
-        roughness: 0.32,
-        metalness: 0.65,
+        color: '#e59a1a',
+        roughness: 0.24,
+        metalness: 0.78,
       })
     );
+    const ironMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1f2937',
+        roughness: 0.38,
+        metalness: 0.82,
+      })
+    );
+    const torchFlameMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fef08a',
+        emissive: '#f97316',
+        emissiveIntensity: 1.9,
+        roughness: 0.2,
+      })
+    );
+    const sconceCupGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.06, 0.26, 8));
+    const flameGeo = this.trackGeo(new THREE.OctahedronGeometry(0.11, 0));
+    flameGeo.scale(0.85, 1.55, 0.85);
 
     const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.24, ARENA_HEIGHT, 0.26));
     const beamGeo = this.trackGeo(new THREE.BoxGeometry(ARENA_HALF_W * 2 + 0.5, 0.24, 0.26));
@@ -782,6 +803,18 @@ export class RallyBallScene implements MiniGameScene {
         const bracket = new THREE.Mesh(bracketGeo, brassMat);
         bracket.position.set(side * (ARENA_HALF_W - 0.02), ARENA_HEIGHT - 0.08, 0);
         archGroup.add(bracket);
+      }
+
+      // Glowing expedition wall torch sconces on alternating corridor arches for rich temple depth
+      if (Math.abs(Math.round(z)) % 5 === 1) {
+        for (const side of [-1, 1]) {
+          const cup = new THREE.Mesh(sconceCupGeo, ironMat);
+          cup.position.set(side * (ARENA_HALF_W - 0.2), 2.35, 0.16);
+          cup.rotation.z = side * 0.24;
+          const flame = new THREE.Mesh(flameGeo, torchFlameMat);
+          flame.position.set(side * (ARENA_HALF_W - 0.24), 2.58, 0.16);
+          archGroup.add(cup, flame);
+        }
       }
 
       // Sequential glowing depth-indicator strips on walls & floor!

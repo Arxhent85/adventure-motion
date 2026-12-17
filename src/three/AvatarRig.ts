@@ -1119,11 +1119,17 @@ export class AvatarRig {
     let flightBankZ = 0;
     let flightPitchX = 0;
     if (this.zeroGravity) {
-      flightBankZ = Math.max(-0.36, Math.min(0.36, -this.smoothFlightVel.x * 0.14));
-      flightPitchX = Math.max(
-        -0.34,
-        Math.min(0.34, this.smoothFlightVel.z * 0.13 - this.smoothFlightVel.y * 0.09)
-      );
+      // Smooth lateral banking on vx
+      flightBankZ = Math.max(-0.38, Math.min(0.38, -this.smoothFlightVel.x * 0.15));
+      // Avatar faces -Z: forward breaststroke (vz < 0) pitches forward (-X) into sleek swimmer posture;
+      // treading upward (vy > 0) uprights gracefully; reverse-rowing (vz > 0) leans slightly back.
+      const forwardSwim = Math.max(0, -this.smoothFlightVel.z);
+      const backwardRow = Math.max(0, this.smoothFlightVel.z);
+      const upwardLift = Math.max(0, this.smoothFlightVel.y);
+      const diveDown = Math.max(0, -this.smoothFlightVel.y - 1.1);
+      const targetSwimmerPitch =
+        -forwardSwim * 0.24 - diveDown * 0.14 + backwardRow * 0.14 + upwardLift * 0.11;
+      flightPitchX = Math.max(-0.52, Math.min(0.3, targetSwimmerPitch));
     }
 
     this.group.rotation.set(
@@ -1205,29 +1211,36 @@ export class AvatarRig {
     const shY = hipY + (0.46 - (isZeroG ? 0.02 : duck * 0.09));
 
     if (isZeroG) {
-      // Relaxed astronaut/diver leg float gently tucked backward/downward with weightless flutter
-      const driftL = Math.sin(this.animTime * 2.2) * 0.065;
-      const driftR = Math.cos(this.animTime * 2.2) * 0.065;
+      // Sleek swimmer/diver floating legs with responsive flutter-kick when swimming forward/up
+      const swimIntensity = Math.min(
+        1,
+        Math.hypot(this.smoothFlightVel.z, Math.max(0, this.smoothFlightVel.y)) * 0.45
+      );
+      const forwardStream = Math.max(0, Math.min(0.28, -this.smoothFlightVel.z * 0.12));
+      const kickFreq = 2.4 + swimIntensity * 5.2;
+      const kickAmp = 0.065 + swimIntensity * 0.06;
+      const driftL = Math.sin(this.animTime * kickFreq) * kickAmp;
+      const driftR = Math.sin(this.animTime * kickFreq + Math.PI) * kickAmp;
       const climbTuck = Math.max(-0.08, Math.min(0.14, this.smoothFlightVel.y * 0.05));
       this.pLKn.set(
-        -stanceWidth * 1.1 + lean * 0.06,
+        -stanceWidth * 1.08 + lean * 0.06,
         hipY - 0.27 + driftL * 0.45 + climbTuck,
-        0.16 + driftL * 0.4
+        0.16 + forwardStream * 0.7 + driftL * 0.4
       );
       this.pRKn.set(
-        stanceWidth * 1.1 + lean * 0.06,
+        stanceWidth * 1.08 + lean * 0.06,
         hipY - 0.29 + driftR * 0.45 + climbTuck,
-        0.2 + driftR * 0.4
+        0.19 + forwardStream * 0.7 + driftR * 0.4
       );
       this.pLAk.set(
-        -stanceWidth * 0.96 + lean * 0.04,
-        hipY - 0.55 + driftL + climbTuck * 1.3,
-        0.4 + driftL * 0.6
+        -stanceWidth * 0.94 + lean * 0.04,
+        hipY - 0.54 + driftL + climbTuck * 1.25,
+        0.4 + forwardStream * 1.15 + driftL * 0.65
       );
       this.pRAk.set(
-        stanceWidth * 0.96 + lean * 0.04,
-        hipY - 0.51 + driftR + climbTuck * 1.3,
-        0.44 + driftR * 0.6
+        stanceWidth * 0.94 + lean * 0.04,
+        hipY - 0.51 + driftR + climbTuck * 1.25,
+        0.43 + forwardStream * 1.15 + driftR * 0.65
       );
     } else {
       const ankleY = 0.08 + jump * 0.15;

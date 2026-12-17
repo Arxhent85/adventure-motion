@@ -9,6 +9,7 @@ import type {
   PlayerSlot,
   PoseState,
   Stance,
+  SwimState,
 } from '../types/game';
 
 const MEDIAPIPE_WASM_URL =
@@ -25,6 +26,10 @@ export const LM = {
   RIGHT_ELBOW: 14,
   LEFT_WRIST: 15,
   RIGHT_WRIST: 16,
+  LEFT_PINKY: 17,
+  RIGHT_PINKY: 18,
+  LEFT_INDEX: 19,
+  RIGHT_INDEX: 20,
   LEFT_HIP: 23,
   RIGHT_HIP: 24,
   LEFT_KNEE: 25,
@@ -56,6 +61,8 @@ export function createEmptyPoseState(playerIndex: PlayerSlot = 0): PoseState {
     handsRaised: false,
     handsRaisedJump: false,
     cursor: { active: false, x: 0.5, y: 0.5, hand: 'none' },
+    cursorSynced: false,
+    cursorAnchor: null,
     pauseGestureActive: false,
     head: { x: 0, y: 0.8, visible: false },
     leftHand: { x: -0.4, y: 0.5, visible: false },
@@ -65,6 +72,9 @@ export function createEmptyPoseState(playerIndex: PlayerSlot = 0): PoseState {
     depthZ: 0,
     flapImpulse: 0,
     hoverSpread: false,
+    swimThrustZ: 0,
+    swimLiftY: 0,
+    swimState: 'sinking',
     trackingFps: 0,
   };
 }
@@ -276,19 +286,33 @@ interface PlayerSlotTracker {
   shoulderYFilter: OneEuroFilter;
   depthZFilter: OneEuroFilter;
   flapFilter: OneEuroFilter;
+  swimLiftFilter: OneEuroFilter;
+  swimThrustFilter: OneEuroFilter;
   // Nearest-centroid identity-lock state
   lastCentroidX: number | null;
   lastCentroidY: number | null;
   lastSeenMs: number;
+  // Right-hand menu cursor anchor sync state
+  cursorAnchor: { dx: number; dy: number } | null;
+  cursorSynced: boolean;
+  needsResyncOnRaise: boolean;
+  handSteadySinceMs: number;
+  handSteadyRefDx: number;
+  handSteadyRefDy: number;
+  handDroppedSinceMs: number;
   // Hands-up-jump state
   wasHandsRaised: boolean;
   handsJumpCooldownUntil: number;
   handsJumpActiveUntil: number;
-  // Zero-G arm-flap & forgiving hover tracking
+  // Zero-G arm-flap, 3D swim & forgiving hover tracking
   prevLeftWristRelY: number | null;
   prevRightWristRelY: number | null;
+  prevWristSpanNorm: number | null;
+  prevAvgWristZRel: number | null;
   prevFlapTimeMs: number;
   flapEnergy: number;
+  swimLiftEnergy: number;
+  swimThrustEnergy: number;
   hoverGraceUntil: number;
   // Demo mode per-player transient state
   demoJumpUntil: number;
@@ -307,22 +331,35 @@ function createSlotTracker(slot: PlayerSlot): PlayerSlotTracker {
     calibration: null,
     calibrationShoulderWidth: 0.16,
     leanFilter: new OneEuroFilter(2.2, 0.12),
-    cursorXFilter: new OneEuroFilter(2.0, 0.18),
-    cursorYFilter: new OneEuroFilter(2.0, 0.18),
+    cursorXFilter: new OneEuroFilter(1.7, 0.16),
+    cursorYFilter: new OneEuroFilter(1.7, 0.16),
     hipYFilter: new OneEuroFilter(2.5, 0.15),
     shoulderYFilter: new OneEuroFilter(2.5, 0.15),
     depthZFilter: new OneEuroFilter(1.6, 0.14),
     flapFilter: new OneEuroFilter(4.0, 0.25),
+    swimLiftFilter: new OneEuroFilter(3.8, 0.22),
+    swimThrustFilter: new OneEuroFilter(2.8, 0.18),
     lastCentroidX: null,
     lastCentroidY: null,
     lastSeenMs: 0,
+    cursorAnchor: null,
+    cursorSynced: false,
+    needsResyncOnRaise: true,
+    handSteadySinceMs: 0,
+    handSteadyRefDx: 0,
+    handSteadyRefDy: 0,
+    handDroppedSinceMs: 0,
     wasHandsRaised: false,
     handsJumpCooldownUntil: 0,
     handsJumpActiveUntil: 0,
     prevLeftWristRelY: null,
     prevRightWristRelY: null,
+    prevWristSpanNorm: null,
+    prevAvgWristZRel: null,
     prevFlapTimeMs: 0,
     flapEnergy: 0,
+    swimLiftEnergy: 0,
+    swimThrustEnergy: 0,
     hoverGraceUntil: 0,
     demoJumpUntil: 0,
     demoDuckUntil: 0,
@@ -438,6 +475,71 @@ export class PoseEngine {
 
   public getCalibration(slot: PlayerSlot = 0): CalibrationProfile | null {
     return this.slots[slot].calibration;
+  }
+
+  /**
+   * Resets the right-hand menu cursor neutral anchor so it re-centers cleanly
+   * the next time the player raises their right hand.
+   */
+  public resetHandAnchor(slot?: PlayerSlot): void {
+    const targets: PlayerSlot[] = slot !== undefined ? [slot] : [0, 1];
+    for (const s of targets) {
+      const t = this.slots[s];
+      t.cursorAnchor = null;
+      t.cursorSynced = false;
+      t.needsResyncOnRaise = true;
+      t.handSteadySinceMs = 0;
+      t.cursorXFilter.reset();
+      t.cursorYFilter.reset();
+    }
+  }
+
+  /**
+   * Immediately locks the player's current right-hand position relative to right shoulder
+   * as the neutral screen-center (0.5, 0.5) anchor for the menu cursor.
+   */
+  public syncHandAnchor(slot: PlayerSlot = 0): boolean {
+    const t = this.slots[slot];
+    if (this.demoMode) {
+      t.cursorAnchor = { dx: 0, dy: 0 };
+      t.cursorSynced = true;
+      t.needsResyncOnRaise = false;
+      return true;
+    }
+    const lm = t.state.landmarks;
+    if (lm.length < 29) return false;
+    const rSh = lm[LM.RIGHT_SHOULDER];
+    const rWri = lm[LM.RIGHT_WRIST];
+    if (rWri.visibility < 0.35) return false;
+
+    const rIdx = lm[LM.RIGHT_INDEX];
+    const rPnk = lm[LM.RIGHT_PINKY];
+    let hx = rWri.x * 0.5;
+    let hy = rWri.y * 0.5;
+    let wSum = 0.5;
+    if (rIdx && rIdx.visibility >= 0.35) {
+      hx += rIdx.x * 0.25;
+      hy += rIdx.y * 0.25;
+      wSum += 0.25;
+    }
+    if (rPnk && rPnk.visibility >= 0.35) {
+      hx += rPnk.x * 0.25;
+      hy += rPnk.y * 0.25;
+      wSum += 0.25;
+    }
+    hx /= wSum;
+    hy /= wSum;
+
+    const normTorso = Math.max(0.12, t.calibration?.torsoHeight ?? 0.22);
+    t.cursorAnchor = {
+      dx: (hx - rSh.x) / normTorso,
+      dy: (hy - rSh.y) / normTorso,
+    };
+    t.cursorSynced = true;
+    t.needsResyncOnRaise = false;
+    t.cursorXFilter.reset();
+    t.cursorYFilter.reset();
+    return true;
   }
 
   private async applyNumPosesToLandmarker(mode: PlayerMode): Promise<void> {
@@ -657,6 +759,8 @@ export class PoseEngine {
     t.shoulderYFilter.reset();
     t.depthZFilter.reset();
     t.flapFilter.reset();
+    t.swimLiftFilter.reset();
+    t.swimThrustFilter.reset();
   }
 
   private resetSlot(slot: PlayerSlot): void {
@@ -665,13 +769,22 @@ export class PoseEngine {
     t.lastCentroidX = null;
     t.lastCentroidY = null;
     t.lastSeenMs = 0;
+    t.cursorAnchor = null;
+    t.cursorSynced = false;
+    t.needsResyncOnRaise = true;
+    t.handSteadySinceMs = 0;
+    t.handDroppedSinceMs = 0;
     t.wasHandsRaised = false;
     t.handsJumpCooldownUntil = 0;
     t.handsJumpActiveUntil = 0;
     t.prevLeftWristRelY = null;
     t.prevRightWristRelY = null;
+    t.prevWristSpanNorm = null;
+    t.prevAvgWristZRel = null;
     t.prevFlapTimeMs = 0;
     t.flapEnergy = 0;
+    t.swimLiftEnergy = 0;
+    t.swimThrustEnergy = 0;
     t.hoverGraceUntil = 0;
     t.demoJumpUntil = 0;
     t.demoDuckUntil = 0;
@@ -925,7 +1038,11 @@ export class PoseEngine {
     tracker.wasHandsRaised = false;
     tracker.prevLeftWristRelY = null;
     tracker.prevRightWristRelY = null;
+    tracker.prevWristSpanNorm = null;
+    tracker.prevAvgWristZRel = null;
     tracker.flapEnergy = Math.max(0, tracker.flapEnergy * 0.85);
+    tracker.swimLiftEnergy = Math.max(0, tracker.swimLiftEnergy * 0.85);
+    tracker.swimThrustEnergy *= 0.8;
     tracker.hoverGraceUntil = 0;
     tracker.state = {
       ...tracker.state,
@@ -935,6 +1052,9 @@ export class PoseEngine {
       handsRaisedJump: false,
       flapImpulse: 0,
       hoverSpread: false,
+      swimThrustZ: 0,
+      swimLiftY: 0,
+      swimState: 'sinking',
       cursor: { ...tracker.state.cursor, active: false },
       trackingFps: this.trackingFps,
     };
@@ -1041,6 +1161,21 @@ export class PoseEngine {
       useManualRightHand: true,
     });
 
+    const p1DiveKey = is2P
+      ? this.demoKeys.has('KeyC')
+      : this.demoKeys.has('KeyC') || this.demoKeys.has('ArrowDown');
+    const p1SwimForward = this.demoKeys.has('KeyW');
+    const p1SwimBackward = this.demoKeys.has('KeyS');
+    const p1SwimThrustZ = p1SwimForward ? -0.85 : p1SwimBackward ? 0.85 : 0;
+    const p1SwimLiftY = p1Space ? 0.9 : clamp(p1.demoFlapEnergy * 0.8, 0, 1);
+    const p1SwimState: SwimState = p1Hover
+      ? 'hovering'
+      : p1DiveKey
+        ? 'diving'
+        : p1SwimLiftY > 0.12 || Math.abs(p1SwimThrustZ) > 0.14
+          ? 'swimming'
+          : 'sinking';
+
     const p1Gain = is2P ? 3.4 : 2.15;
     p1.state = {
       playerIndex: 0,
@@ -1060,6 +1195,8 @@ export class PoseEngine {
         y: this.demoMouse.y,
         hand: 'right',
       },
+      cursorSynced: true,
+      cursorAnchor: { dx: 0, dy: 0 },
       pauseGestureActive: this.demoKeys.has('KeyP'),
       head: this.toBodyPoint(p1Landmarks[LM.NOSE], p1CenterBase, p1Gain),
       leftHand: this.toBodyPoint(p1Landmarks[LM.LEFT_WRIST], p1CenterBase, p1Gain),
@@ -1069,6 +1206,9 @@ export class PoseEngine {
       depthZ: clamp(p1.demoDepthZ, -1, 1),
       flapImpulse: clamp(p1.demoFlapEnergy, 0, 1),
       hoverSpread: p1Hover,
+      swimThrustZ: p1SwimThrustZ,
+      swimLiftY: p1SwimLiftY,
+      swimState: p1SwimState,
       trackingFps: 60,
     };
 
@@ -1138,6 +1278,16 @@ export class PoseEngine {
         useManualRightHand: false,
       });
 
+      const p2SwimForward = this.demoKeys.has('ArrowUp');
+      const p2SwimBackward = this.demoKeys.has('ArrowDown');
+      const p2SwimThrustZ = p2SwimForward ? -0.85 : p2SwimBackward ? 0.85 : 0;
+      const p2SwimLiftY = p2ActionKey ? 0.9 : clamp(p2.demoFlapEnergy * 0.8, 0, 1);
+      const p2SwimState: SwimState = p2Hover
+        ? 'hovering'
+        : p2SwimLiftY > 0.12 || Math.abs(p2SwimThrustZ) > 0.14
+          ? 'swimming'
+          : 'sinking';
+
       const p2Gain = 3.4;
       p2.state = {
         playerIndex: 1,
@@ -1157,6 +1307,8 @@ export class PoseEngine {
           y: 0.5,
           hand: 'none',
         },
+        cursorSynced: true,
+        cursorAnchor: { dx: 0, dy: 0 },
         pauseGestureActive: false,
         head: this.toBodyPoint(p2Landmarks[LM.NOSE], p2CenterBase, p2Gain),
         leftHand: this.toBodyPoint(p2Landmarks[LM.LEFT_WRIST], p2CenterBase, p2Gain),
@@ -1166,6 +1318,9 @@ export class PoseEngine {
         depthZ: clamp(p2.demoDepthZ, -1, 1),
         flapImpulse: clamp(p2.demoFlapEnergy, 0, 1),
         hoverSpread: p2Hover,
+        swimThrustZ: p2SwimThrustZ,
+        swimLiftY: p2SwimLiftY,
+        swimState: p2SwimState,
         trackingFps: 60,
       };
     } else {
@@ -1342,22 +1497,168 @@ export class PoseEngine {
     }
     const hoverSpread = rawHoverSpread || now < tracker.hoverGraceUntil;
 
-    // Menu hand cursor: pick whichever hand is raised higher (above hip level)
-    const leftRaised = lWri.visibility > 0.35 && lWri.y < hipY + 0.05;
-    const rightRaised = rWri.visibility > 0.35 && rWri.y < hipY + 0.05;
+    // --- INTUITIVE 3D SWIM DETECTOR (Raumknall) ---
+    // 1) swimLiftY (0..1): BOTH synchronous AND alternating up/down arm swinging (treading water / flapping)
+    const altSwingSpeed =
+      (leftVis ? Math.abs(lVel) : 0) + (rightVis ? Math.abs(rVel) : 0);
+    if (altSwingSpeed > 0.35 && !hoverSpread) {
+      tracker.swimLiftEnergy = Math.min(
+        1,
+        tracker.swimLiftEnergy + Math.min(0.42, (altSwingSpeed - 0.3) * 0.24)
+      );
+    } else {
+      tracker.swimLiftEnergy = Math.max(0, tracker.swimLiftEnergy - flapDtSec * 1.15);
+    }
+    const swimLiftY = clamp(
+      Math.max(
+        flapImpulse,
+        tracker.swimLiftFilter.filter(tracker.swimLiftEnergy, now)
+      ),
+      0,
+      1
+    );
+
+    // 2) swimThrustZ (-1..+1): Breaststroke pull -> forward (< 0); Reverse row -> backward (> 0)
+    const wristSpanNorm = wristSpan / shoulderWidth;
+    const avgShoulderZ = (lSh.z + rSh.z) * 0.5;
+    const avgWristZRel = (lWri.z + rWri.z) * 0.5 - avgShoulderZ;
+
+    if (
+      leftVis &&
+      rightVis &&
+      tracker.prevWristSpanNorm !== null &&
+      tracker.prevAvgWristZRel !== null
+    ) {
+      const spanVel = (wristSpanNorm - tracker.prevWristSpanNorm) / flapDtSec;
+      const zVel = (avgWristZRel - tracker.prevAvgWristZRel) / flapDtSec;
+
+      // Forward breaststroke: hands pull outward wide from in front of chest (spanVel > 0)
+      if (spanVel > 0.55 && avgWristZRel < 0.08) {
+        tracker.swimThrustEnergy = Math.max(
+          -1,
+          tracker.swimThrustEnergy - Math.min(0.48, spanVel * 0.16)
+        );
+      } else if (zVel > 0.35 && wristSpanNorm > 1.15) {
+        tracker.swimThrustEnergy = Math.max(
+          -1,
+          tracker.swimThrustEnergy - Math.min(0.35, zVel * 0.22)
+        );
+      }
+
+      // Backward reverse row: hands scoop inward together & push forward
+      if (spanVel < -0.55 && wristSpanNorm > 0.7) {
+        tracker.swimThrustEnergy = Math.min(
+          1,
+          tracker.swimThrustEnergy + Math.min(0.48, Math.abs(spanVel) * 0.16)
+        );
+      } else if (zVel < -0.35 && wristSpanNorm < 1.3) {
+        tracker.swimThrustEnergy = Math.min(
+          1,
+          tracker.swimThrustEnergy + Math.min(0.35, Math.abs(zVel) * 0.22)
+        );
+      }
+    }
+
+    tracker.prevWristSpanNorm = leftVis && rightVis ? wristSpanNorm : null;
+    tracker.prevAvgWristZRel = leftVis && rightVis ? avgWristZRel : null;
+    tracker.swimThrustEnergy *= Math.exp(-flapDtSec * 2.3);
+    if (Math.abs(tracker.swimThrustEnergy) < 0.015) {
+      tracker.swimThrustEnergy = 0;
+    }
+
+    // Gentle step-depth assist blended with stroke thrust
+    const depthAssist = Math.abs(depthZ) > 0.18 ? -depthZ * 0.32 : 0;
+    const rawSwimThrust = clamp(tracker.swimThrustEnergy + depthAssist, -1, 1);
+    const swimThrustZ = clamp(
+      tracker.swimThrustFilter.filter(rawSwimThrust, now),
+      -1,
+      1
+    );
+
+    const swimState: SwimState = hoverSpread
+      ? 'hovering'
+      : duckAmount > 0.35
+        ? 'diving'
+        : swimLiftY > 0.12 || Math.abs(swimThrustZ) > 0.14
+          ? 'swimming'
+          : 'sinking';
+
+    // --- STRICTLY RIGHT-HAND-ONLY MENU CURSOR + START-POSITION ANCHOR SYNC ---
+    const rIdx = lm[LM.RIGHT_INDEX];
+    const rPnk = lm[LM.RIGHT_PINKY];
+    let rHandX = rWri.x * 0.5;
+    let rHandY = rWri.y * 0.5;
+    let rWeightSum = 0.5;
+    if (rIdx && rIdx.visibility >= 0.35) {
+      rHandX += rIdx.x * 0.25;
+      rHandY += rIdx.y * 0.25;
+      rWeightSum += 0.25;
+    }
+    if (rPnk && rPnk.visibility >= 0.35) {
+      rHandX += rPnk.x * 0.25;
+      rHandY += rPnk.y * 0.25;
+      rWeightSum += 0.25;
+    }
+    rHandX /= rWeightSum;
+    rHandY /= rWeightSum;
+
+    const rightRaised = rWri.visibility >= 0.35 && rHandY < hipY + 0.08;
 
     let cursorActive = false;
     let cursorHand: 'left' | 'right' | 'none' = 'none';
     let targetCurX = tracker.state.cursor.x;
     let targetCurY = tracker.state.cursor.y;
 
-    if (leftRaised || rightRaised) {
+    if (rightRaised) {
       cursorActive = true;
-      const useRight = rightRaised && (!leftRaised || rWri.y <= lWri.y);
-      const chosen = useRight ? rWri : lWri;
-      cursorHand = useRight ? 'right' : 'left';
-      targetCurX = clamp((chosen.x - 0.14) / 0.72, 0.02, 0.98);
-      targetCurY = clamp((chosen.y - 0.12) / 0.62, 0.02, 0.98);
+      cursorHand = 'right';
+      tracker.handDroppedSinceMs = 0;
+
+      const curDx = (rHandX - rSh.x) / normTorso;
+      const curDy = (rHandY - rSh.y) / normTorso;
+
+      // Bootstrap provisional anchor immediately on raise so cursor begins centered without jump
+      if (!tracker.cursorAnchor || tracker.needsResyncOnRaise) {
+        if (tracker.handSteadySinceMs === 0) {
+          tracker.handSteadySinceMs = now;
+          tracker.handSteadyRefDx = curDx;
+          tracker.handSteadyRefDy = curDy;
+          if (!tracker.cursorAnchor) {
+            tracker.cursorAnchor = { dx: curDx, dy: curDy };
+          }
+        } else {
+          const drift = Math.hypot(
+            curDx - tracker.handSteadyRefDx,
+            curDy - tracker.handSteadyRefDy
+          );
+          if (drift > 0.22) {
+            tracker.handSteadySinceMs = now;
+            tracker.handSteadyRefDx = curDx;
+            tracker.handSteadyRefDy = curDy;
+          } else if (now - tracker.handSteadySinceMs >= 450) {
+            tracker.cursorAnchor = {
+              dx: (tracker.handSteadyRefDx + curDx) * 0.5,
+              dy: (tracker.handSteadyRefDy + curDy) * 0.5,
+            };
+            tracker.cursorSynced = true;
+            tracker.needsResyncOnRaise = false;
+          }
+        }
+      }
+
+      const anchor = tracker.cursorAnchor ?? { dx: curDx, dy: curDy };
+      const relX = (curDx - anchor.dx) / 1.25;
+      const relY = (curDy - anchor.dy) / 0.95;
+      targetCurX = clamp(0.5 + relX * 0.48, 0.02, 0.98);
+      targetCurY = clamp(0.5 + relY * 0.48, 0.02, 0.98);
+    } else {
+      tracker.handSteadySinceMs = 0;
+      if (tracker.handDroppedSinceMs === 0) {
+        tracker.handDroppedSinceMs = now;
+      } else if (now - tracker.handDroppedSinceMs >= 450) {
+        // Dropping the right hand comfortably resets anchor for next raise
+        tracker.needsResyncOnRaise = true;
+      }
     }
 
     const curX = tracker.cursorXFilter.filter(targetCurX, now);
@@ -1417,6 +1718,8 @@ export class PoseEngine {
         y: curY,
         hand: cursorHand,
       },
+      cursorSynced: tracker.cursorSynced,
+      cursorAnchor: tracker.cursorAnchor,
       pauseGestureActive,
       head: this.toBodyPoint(nose, refCenterX, xGain),
       leftHand: this.toBodyPoint(lWri, refCenterX, xGain),
@@ -1426,6 +1729,9 @@ export class PoseEngine {
       depthZ,
       flapImpulse,
       hoverSpread,
+      swimThrustZ,
+      swimLiftY,
+      swimState,
       trackingFps: this.trackingFps,
     };
   }

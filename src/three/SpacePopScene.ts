@@ -233,13 +233,14 @@ void main() {
   float spec2 = pow(max(dot(N, H2), 0.0), 28.0);
 
   // Vivid cyan-white "in reach!" Fresnel rim when player's Z depth matches bubble Z
-  vec3 inReachGlow = vec3(0.62, 1.0, 1.0) * fresnel * uDepthProximity * 0.92;
+  vec3 inReachGlow = vec3(0.45, 1.0, 1.0) * fresnel * uDepthProximity * 1.15;
 
-  vec3 col = filmColor * (0.55 + fresnel * 1.15)
-           + vec3(1.0, 0.99, 1.0) * (spec1 * 1.35 + spec2 * 0.55)
+  // High-contrast iridescent soap film that pops vividly against bright titanium-white lab walls
+  vec3 col = filmColor * (0.62 + fresnel * 1.45)
+           + vec3(1.0, 0.99, 1.0) * (spec1 * 1.45 + spec2 * 0.6)
            + inReachGlow;
 
-  float alpha = clamp(0.24 + fresnel * 0.72 + spec1 * 0.65 + uGoldMix * 0.16 + uDepthProximity * 0.12, 0.24, 0.96);
+  float alpha = clamp(0.32 + fresnel * 0.68 + spec1 * 0.62 + uGoldMix * 0.18 + uDepthProximity * 0.14, 0.32, 0.97);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -289,14 +290,14 @@ void main() {
   float n1 = fbm(uv * 3.1 + drift);
   float n2 = fbm(uv * 5.4 - drift * 1.4 + vec2(n1 * 1.2));
 
-  vec3 deepSpace = vec3(0.04, 0.05, 0.14);
-  vec3 royalIndigo = vec3(0.16, 0.14, 0.48);
-  vec3 magentaNeb = vec3(0.76, 0.2, 0.66);
-  vec3 turquoiseNeb = vec3(0.12, 0.78, 0.92);
+  vec3 deepSpace = vec3(0.012, 0.031, 0.102);
+  vec3 royalIndigo = vec3(0.11, 0.1, 0.42);
+  vec3 magentaNeb = vec3(0.8, 0.18, 0.68);
+  vec3 turquoiseNeb = vec3(0.08, 0.78, 0.94);
 
-  vec3 col = mix(deepSpace, royalIndigo, smoothstep(0.22, 0.72, n1));
-  col = mix(col, magentaNeb, smoothstep(0.4, 0.82, n2) * 0.68);
-  col += turquoiseNeb * smoothstep(0.5, 0.86, n1 * n2 * 1.6) * 0.75;
+  vec3 col = mix(deepSpace, royalIndigo, smoothstep(0.24, 0.74, n1));
+  col = mix(col, magentaNeb, smoothstep(0.42, 0.84, n2) * 0.68);
+  col += turquoiseNeb * smoothstep(0.52, 0.88, n1 * n2 * 1.65) * 0.78;
 
   float rad = length((uv - 0.5) * vec2(1.05, 1.3));
   col *= smoothstep(1.1, 0.25, rad) * 0.9 + 0.1;
@@ -322,11 +323,12 @@ export class SpacePopScene implements MiniGameScene {
   private readonly onHudUpdate: (hud: HudSnapshot) => void;
   private readonly onFinish: (result: RunResult) => void;
 
-  // Panoramic window animated elements
+  // Panoramic window & atmospheric lab motes
   private nebulaMat!: THREE.ShaderMaterial;
   private planetGroup!: THREE.Group;
   private moonPivot!: THREE.Group;
   private starPoints!: THREE.Points;
+  private dustMotes!: THREE.Points;
 
   // Portal vents, glass delivery tube previews, formations & bubbles
   private portals: PortalVent[] = [];
@@ -338,13 +340,15 @@ export class SpacePopScene implements MiniGameScene {
   private nextFormationId = 1;
   private formationCycleIdx = 0;
 
-  // Avatar floor projection ring + crisp thin vertical beam + depth-zone highlight
+  // Avatar floor projection ring + crisp thin vertical beam + floor/wall depth-rail indicators
   private avatarFloorRing!: THREE.Mesh;
   private avatarFloorRingMat!: THREE.MeshBasicMaterial;
   private avatarTetherGeo!: THREE.BufferGeometry;
   private avatarTetherLine!: THREE.Line;
   private depthBandMesh!: THREE.Mesh;
   private depthBandMat!: THREE.MeshBasicMaterial;
+  private wallDepthLeft!: THREE.Mesh;
+  private wallDepthRight!: THREE.Mesh;
 
   // Shared disposable geometries, materials, textures
   private sharedGeos: THREE.BufferGeometry[] = [];
@@ -355,6 +359,8 @@ export class SpacePopScene implements MiniGameScene {
   private goldenCoreGeo!: THREE.OctahedronGeometry;
   private goldenHaloGeo!: THREE.TorusGeometry;
   private floorRingGeo!: THREE.RingGeometry;
+  private bubbleShadowGeo!: THREE.CircleGeometry;
+  private bubbleShadowMat!: THREE.MeshBasicMaterial;
   private sparkGeo!: THREE.OctahedronGeometry;
   private wispGeo!: THREE.SphereGeometry;
   private popRingGeo!: THREE.RingGeometry;
@@ -366,22 +372,25 @@ export class SpacePopScene implements MiniGameScene {
   private readonly torsoWorld = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
 
-  // Silky Zero-G Avatar physics state
+  // Silky 3D Swimming Zero-G Avatar physics state
   private avatarX = 0;
-  private avatarY = 1.35;
+  private avatarY = 1.65;
   private avatarZ = -1.75;
   private avatarVx = 0;
   private avatarVy = 0;
   private avatarVz = 0;
   private lastFlapAudioAt = 0;
   private lastWispAt = 0;
+  private lastSwimRingAt = 0;
   private wasFlapping = false;
   private hoverActive = false;
+  private divingActive = false;
+  private swimmingForward = false;
+  private swimmingBackward = false;
   private thrustVisualTimer = 0;
 
-  // Demo mode local 3D depth / flap / hover keys
+  // Demo mode local 3D depth / swim / hover keys
   private readonly keysDown = new Set<string>();
-  private demoDepthZ = 0;
   private demoX = 0;
 
   // Runtime & scoring state
@@ -448,16 +457,16 @@ export class SpacePopScene implements MiniGameScene {
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
     this.container.appendChild(this.renderer.domElement);
 
-    // Bright luminous Zero-G lab background (sky-silver outside the dark panoramic space window)
+    // Rich cosmic night-blue exterior contrasting sharply against the structured titanium/anthracite Zero-G chamber
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#c7e6f5');
-    this.scene.fog = new THREE.FogExp2('#cfe8f7', 0.006);
+    this.scene.background = new THREE.Color('#03081a');
+    this.scene.fog = new THREE.FogExp2('#0c1e38', 0.005);
 
     const fov = this.isSplitscreen ? 58 : 53;
     this.camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 120);
@@ -492,6 +501,12 @@ export class SpacePopScene implements MiniGameScene {
     }
 
     this.lastTime = performance.now();
+    // 3s countdown intro banner explaining intuitive 3D swimming controls
+    this.pushCallout(
+      'Schwingen = Hoch • Brustschwimmen = Vor • Zurückrudern = Zurück • Still = Sinken',
+      '#22d3ee',
+      3400
+    );
     this.emitHud();
     this.rafId = requestAnimationFrame(this.loop);
   }
@@ -517,31 +532,45 @@ export class SpacePopScene implements MiniGameScene {
     this.goldenCoreGeo = this.trackGeo(new THREE.OctahedronGeometry(0.34, 0));
     this.goldenHaloGeo = this.trackGeo(new THREE.TorusGeometry(1.18, 0.042, 8, 28));
     this.floorRingGeo = this.trackGeo(new THREE.RingGeometry(0.28, 0.43, 24));
+    this.bubbleShadowGeo = this.trackGeo(new THREE.CircleGeometry(0.27, 18));
+    this.bubbleShadowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#0f172a',
+        transparent: true,
+        opacity: 0.3,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
     this.sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.085, 0));
     this.wispGeo = this.trackGeo(new THREE.SphereGeometry(0.055, 8, 8));
     this.popRingGeo = this.trackGeo(new THREE.RingGeometry(0.36, 0.52, 24));
   }
 
   private buildLighting(): void {
-    // Bright, crisp white-silver-turquoise Zero-G test lab lighting
-    const hemi = new THREE.HemisphereLight('#ffffff', '#bae6fd', 1.45);
+    // High-contrast studio-lab lighting: lower flat fill, crisp strong key + colored rim separation
+    const hemi = new THREE.HemisphereLight('#f0f9ff', '#1e293b', 0.72);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight('#ffffff', 1.3);
-    key.position.set(3.5, 8.5, 6.5);
+    const key = new THREE.DirectionalLight('#ffffff', 1.75);
+    key.position.set(3.2, 8.8, 6.2);
     this.scene.add(key);
 
-    const fill = new THREE.DirectionalLight('#e0f2fe', 0.65);
-    fill.position.set(-5.0, 4.0, 2.0);
-    this.scene.add(fill);
+    const rimLeft = new THREE.DirectionalLight('#38bdf8', 0.85);
+    rimLeft.position.set(-5.8, 4.4, -2.5);
+    this.scene.add(rimLeft);
 
-    // Subtle turquoise lab ceiling light
-    const labGlow = new THREE.PointLight('#22d3ee', 1.6, 18, 1.4);
-    labGlow.position.set(0, 4.4, -1.5);
+    const rimRight = new THREE.DirectionalLight('#fb923c', 0.42);
+    rimRight.position.set(5.6, 2.2, 3.2);
+    this.scene.add(rimRight);
+
+    // Overhead turquoise skylight pool
+    const labGlow = new THREE.PointLight('#22d3ee', 1.85, 18, 1.4);
+    labGlow.position.set(0, 4.5, -1.5);
     this.scene.add(labGlow);
 
-    // Subtle cosmic nebula rim bounce near the back panoramic window
-    const nebulaBounce = new THREE.PointLight('#c084fc', 1.5, 16, 1.5);
+    // Cosmic nebula violet-cyan rim bounce near the panoramic space window
+    const nebulaBounce = new THREE.PointLight('#c084fc', 1.9, 16, 1.4);
     nebulaBounce.position.set(0, 2.8, -5.2);
     this.scene.add(nebulaBounce);
   }
@@ -774,19 +803,19 @@ export class SpacePopScene implements MiniGameScene {
     const chamberDepth = CHAMBER_Z_FRONT - CHAMBER_Z_BACK;
     const centerZ = (CHAMBER_Z_FRONT + CHAMBER_Z_BACK) * 0.5;
 
-    // Bright clean white-silver Zero-G lab floor & ceiling decks
+    // High-contrast structured Zero-G lab decks: brushed titanium + anthracite ribs + cyan & expedition-orange accents
     const floorMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#e8f4f8',
-        metalness: 0.22,
-        roughness: 0.32,
+        color: '#dde9f2',
+        metalness: 0.3,
+        roughness: 0.34,
       })
     );
     const ceilingMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#f1f7fa',
-        metalness: 0.2,
-        roughness: 0.36,
+        color: '#e6eff7',
+        metalness: 0.28,
+        roughness: 0.38,
       })
     );
 
@@ -806,26 +835,42 @@ export class SpacePopScene implements MiniGameScene {
     ceiling.position.set(0, CHAMBER_HEIGHT, centerZ);
     this.scene.add(ceiling);
 
-    // Bright silver-white ceramic side walls with turquoise architectural trim
+    // Contrasting brushed titanium walls + anthracite structural arches + cyan & orange trim
     const wallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#dcebf2',
-        metalness: 0.28,
-        roughness: 0.34,
+        color: '#cbd5e1',
+        metalness: 0.34,
+        roughness: 0.36,
       })
     );
-    const ribMat = this.trackMat(
+    const anthraciteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1e293b',
+        metalness: 0.65,
+        roughness: 0.3,
+      })
+    );
+    const titaniumMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#cbd5e1',
-        metalness: 0.55,
-        roughness: 0.26,
+        metalness: 0.72,
+        roughness: 0.24,
       })
     );
-    const ledStripMat = this.trackMat(
+    const ledCyanMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#22d3ee',
+        color: '#06b6d4',
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.92,
+      })
+    );
+    const orangeAccentMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#f97316',
+        emissive: '#ea580c',
+        emissiveIntensity: 0.45,
+        metalness: 0.35,
+        roughness: 0.35,
       })
     );
 
@@ -838,46 +883,136 @@ export class SpacePopScene implements MiniGameScene {
       wall.position.set(side * CHAMBER_HALF_X, CHAMBER_HEIGHT * 0.5, centerZ);
       this.scene.add(wall);
 
-      // Sleek horizontal turquoise LED light rail along upper & lower wall
-      for (const y of [0.32, CHAMBER_HEIGHT - 0.32]) {
+      // Contrasting anthracite baseboard & crown cornice
+      const baseboard = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.16, 0.26, chamberDepth + 0.4)),
+        anthraciteMat
+      );
+      baseboard.position.set(side * (CHAMBER_HALF_X - 0.06), 0.13, centerZ);
+      this.scene.add(baseboard);
+
+      const cornice = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.2, 0.26, chamberDepth + 0.4)),
+        anthraciteMat
+      );
+      cornice.position.set(side * (CHAMBER_HALF_X - 0.08), CHAMBER_HEIGHT - 0.13, centerZ);
+      this.scene.add(cornice);
+
+      // Crisp horizontal cyan LED rail + expedition orange safety accent line
+      for (const y of [0.3, CHAMBER_HEIGHT - 0.3]) {
         const strip = new THREE.Mesh(
-          this.trackGeo(new THREE.BoxGeometry(0.06, 0.08, chamberDepth)),
-          ledStripMat
+          this.trackGeo(new THREE.BoxGeometry(0.07, 0.07, chamberDepth)),
+          ledCyanMat
         );
         strip.position.set(side * (CHAMBER_HALF_X - 0.04), y, centerZ);
         this.scene.add(strip);
       }
+      const orangeRail = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.05, 0.06, chamberDepth)),
+        orangeAccentMat
+      );
+      orangeRail.position.set(side * (CHAMBER_HALF_X - 0.04), 0.42, centerZ);
+      this.scene.add(orangeRail);
     }
 
-    // Overhead luminous lab skylight panels
+    // Overhead luminous skylight panels, subtle volumetric light shafts & ribbed structural arches
     const panelMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#ecfeff',
+        color: '#f0fdfa',
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.94,
       })
     );
+    const shaftMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#a5f3fc',
+        transparent: true,
+        opacity: 0.055,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const shaftGeo = this.trackGeo(new THREE.PlaneGeometry(4.4, CHAMBER_HEIGHT - 0.3));
+
     for (let z = -4.6; z <= 0.8; z += 1.8) {
+      // Recessed anthracite skylight housing + glowing light panel
+      const skylightFrame = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(5.5, 0.12, 0.72)),
+        anthraciteMat
+      );
+      skylightFrame.position.set(0, CHAMBER_HEIGHT - 0.04, z);
+      this.scene.add(skylightFrame);
+
       const lightPanel = new THREE.Mesh(
-        this.trackGeo(new THREE.PlaneGeometry(5.2, 0.55)),
+        this.trackGeo(new THREE.PlaneGeometry(5.1, 0.5)),
         panelMat
       );
       lightPanel.rotation.x = Math.PI / 2;
-      lightPanel.position.set(0, CHAMBER_HEIGHT - 0.02, z);
+      lightPanel.position.set(0, CHAMBER_HEIGHT - 0.11, z);
       this.scene.add(lightPanel);
 
-      // Brushed silver ceiling/wall structural ribs
+      // Subtle volumetric skylight shaft
+      const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+      shaft.position.set(0, CHAMBER_HEIGHT * 0.5, z);
+      this.scene.add(shaft);
+
+      // Ribbed metallic structural arch: anthracite outer strut + brushed titanium inlay + orange clamp
+      const topArch = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(CHAMBER_HALF_X * 2, 0.22, 0.22)),
+        anthraciteMat
+      );
+      topArch.position.set(0, CHAMBER_HEIGHT - 0.11, z + 0.9);
+      this.scene.add(topArch);
+
       for (const side of [-1, 1]) {
         const rib = new THREE.Mesh(
-          this.trackGeo(new THREE.BoxGeometry(0.14, CHAMBER_HEIGHT, 0.16)),
-          ribMat
+          this.trackGeo(new THREE.BoxGeometry(0.22, CHAMBER_HEIGHT, 0.24)),
+          anthraciteMat
         );
-        rib.position.set(side * (CHAMBER_HALF_X - 0.06), CHAMBER_HEIGHT * 0.5, z);
+        rib.position.set(side * (CHAMBER_HALF_X - 0.08), CHAMBER_HEIGHT * 0.5, z);
         this.scene.add(rib);
+
+        const inlay = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.25, CHAMBER_HEIGHT - 0.7, 0.09)),
+          titaniumMat
+        );
+        inlay.position.set(side * (CHAMBER_HALF_X - 0.09), CHAMBER_HEIGHT * 0.5, z);
+        this.scene.add(inlay);
+
+        const clamp = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.28, 0.28, 0.28)),
+          orangeAccentMat
+        );
+        clamp.position.set(side * (CHAMBER_HALF_X - 0.1), 2.5, z);
+        this.scene.add(clamp);
       }
     }
 
-    // --- Crystal-Clear 3-Zone Depth Guide (NAH / MITTE / FERN) ---
+    // Floating micro-dust motes caught in the overhead skylight shafts
+    const moteCount = this.isSplitscreen ? 55 : 105;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * (CHAMBER_HALF_X * 1.8);
+      motePos[i * 3 + 1] = 0.4 + Math.random() * (CHAMBER_HEIGHT - 0.8);
+      motePos[i * 3 + 2] = CHAMBER_Z_BACK + 0.6 + Math.random() * (chamberDepth - 1.0);
+    }
+    const moteGeo = this.trackGeo(new THREE.BufferGeometry());
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = this.trackMat(
+      new THREE.PointsMaterial({
+        color: '#e0f2fe',
+        size: 0.055,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.dustMotes = new THREE.Points(moteGeo, moteMat);
+    this.scene.add(this.dustMotes);
+
+    // --- Crystal-Clear 3-Zone Depth Guide (NAH / MITTE / FERN) + Wall Depth Rulers ---
     this.buildThreeZoneDepthGuide(chamberDepth);
   }
 
@@ -932,22 +1067,43 @@ export class SpacePopScene implements MiniGameScene {
         this.scene.add(wallBand);
       }
 
-      // Crisp NAH / MITTE / FERN badge on both floor edges
+      // Crisp NAH / MITTE / FERN badge on both floor edges + glowing wall-mounted vertical depth-scale rulers
       const badgeTex = this.createZoneLabelTexture(zone.label, zone.color);
       const badgeMat = this.trackMat(
         new THREE.MeshBasicMaterial({
           map: badgeTex,
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.92,
           depthWrite: false,
         })
       );
       const badgeGeo = this.trackGeo(new THREE.PlaneGeometry(1.05, 0.4));
+      const wallBadgeGeo = this.trackGeo(new THREE.PlaneGeometry(0.95, 0.36));
+      const rulerMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: zone.color,
+          transparent: true,
+          opacity: 0.72,
+        })
+      );
       for (const side of [-1, 1]) {
         const badge = new THREE.Mesh(badgeGeo, badgeMat);
         badge.rotation.x = -Math.PI / 2;
         badge.position.set(side * (CHAMBER_HALF_X - 0.72), 0.022, zMid);
         this.scene.add(badge);
+
+        // Glowing wall-mounted vertical depth-scale ruler + zone label
+        const wallRuler = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.05, 2.2, 0.06)),
+          rulerMat
+        );
+        wallRuler.position.set(side * (CHAMBER_HALF_X - 0.14), 1.85, zMid);
+        this.scene.add(wallRuler);
+
+        const wallLabel = new THREE.Mesh(wallBadgeGeo, badgeMat);
+        wallLabel.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+        wallLabel.position.set(side * (CHAMBER_HALF_X - 0.14), 0.85, zMid);
+        this.scene.add(wallLabel);
       }
     }
 
@@ -1009,16 +1165,39 @@ export class SpacePopScene implements MiniGameScene {
       { pos: new THREE.Vector3(-2.05, CHAMBER_HEIGHT - 0.04, -0.85), normal: new THREE.Vector3(0, -1, 0), color: '#d946ef' },
     ];
 
-    const housingGeo = this.trackGeo(new THREE.TorusGeometry(0.62, 0.11, 10, 24));
+    const housingGeo = this.trackGeo(new THREE.TorusGeometry(0.64, 0.12, 12, 24));
     const housingMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#94a3b8',
-        metalness: 0.72,
-        roughness: 0.22,
+        color: '#1e293b',
+        metalness: 0.78,
+        roughness: 0.24,
       })
     );
-    const coreGeo = this.trackGeo(new THREE.CircleGeometry(0.54, 24));
-    const innerRingGeo = this.trackGeo(new THREE.TorusGeometry(0.42, 0.036, 8, 24));
+    const flangeGeo = this.trackGeo(new THREE.TorusGeometry(0.74, 0.045, 8, 24));
+    const flangeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#cbd5e1',
+        metalness: 0.8,
+        roughness: 0.2,
+      })
+    );
+    const cavityGeo = this.trackGeo(new THREE.CylinderGeometry(0.52, 0.52, 0.28, 20));
+    const cavityMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#090f1d',
+      })
+    );
+    const orangeRimGeo = this.trackGeo(new THREE.TorusGeometry(0.57, 0.028, 8, 24));
+    const orangeRimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#f97316',
+        emissive: '#ea580c',
+        emissiveIntensity: 0.5,
+        roughness: 0.35,
+      })
+    );
+    const coreGeo = this.trackGeo(new THREE.CircleGeometry(0.5, 24));
+    const innerRingGeo = this.trackGeo(new THREE.TorusGeometry(0.41, 0.038, 8, 24));
 
     // Transparent glass bubble-delivery tube protruding slightly from each portal
     const tubeLen = 1.15;
@@ -1045,6 +1224,19 @@ export class SpacePopScene implements MiniGameScene {
 
       const housing = new THREE.Mesh(housingGeo, housingMat);
       g.add(housing);
+
+      const flange = new THREE.Mesh(flangeGeo, flangeMat);
+      flange.position.z = -0.02;
+      g.add(flange);
+
+      const cavity = new THREE.Mesh(cavityGeo, cavityMat);
+      cavity.rotation.x = Math.PI / 2;
+      cavity.position.z = -0.14;
+      g.add(cavity);
+
+      const orangeRim = new THREE.Mesh(orangeRimGeo, orangeRimMat);
+      orangeRim.position.z = 0.06;
+      g.add(orangeRim);
 
       const coreMat = this.trackMat(
         new THREE.MeshBasicMaterial({
@@ -1139,6 +1331,21 @@ export class SpacePopScene implements MiniGameScene {
     );
     this.avatarTetherLine = new THREE.Line(this.avatarTetherGeo, tetherMat);
     this.scene.add(this.avatarTetherLine);
+
+    // Glowing wall-mounted depth-rail indicators gliding smoothly along Z beside the avatar
+    const wallRailMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: accent,
+        transparent: true,
+        opacity: 0.88,
+      })
+    );
+    const wallRailGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 3.6, 0.1));
+    this.wallDepthLeft = new THREE.Mesh(wallRailGeo, wallRailMat);
+    this.wallDepthLeft.position.set(-CHAMBER_HALF_X + 0.12, 2.0, this.avatarZ);
+    this.wallDepthRight = new THREE.Mesh(wallRailGeo, wallRailMat);
+    this.wallDepthRight.position.set(CHAMBER_HALF_X - 0.12, 2.0, this.avatarZ);
+    this.scene.add(this.wallDepthLeft, this.wallDepthRight);
   }
 
   private readPose(): PoseState {
@@ -1499,14 +1706,17 @@ export class SpacePopScene implements MiniGameScene {
     const floorRingMat = new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.62,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     const floorRing = new THREE.Mesh(this.floorRingGeo, floorRingMat);
     floorRing.rotation.x = -Math.PI / 2;
-    floorRing.scale.setScalar(radius * 1.45);
-    floorRing.position.set(startPos.x, 0.03, startPos.z);
+    floorRing.scale.setScalar(radius * 1.48);
+    floorRing.position.set(startPos.x, 0.032, startPos.z);
+    // Crisp dark contrast shadow core inside the bubble's floor ring (shared geo/mat, zero leak)
+    const shadowCore = new THREE.Mesh(this.bubbleShadowGeo, this.bubbleShadowMat);
+    floorRing.add(shadowCore);
     this.scene.add(floorRing);
 
     const tetherGeo = new THREE.BufferGeometry();
@@ -1671,17 +1881,17 @@ export class SpacePopScene implements MiniGameScene {
   }
 
   /**
-   * Delicate fleeting Zero-G air-swirl / spark wisps emitting from hands during flaps
-   * (zero permanent hand toruses!).
+   * Directional Zero-G fluid wisps / thrust rings streaming opposite to the swim stroke
+   * (downward when swimming up, backward when breaststroking forward, forward when reverse-rowing!).
    */
-  private spawnHandAirWisps(): void {
+  private spawnHandAirWisps(dirX: number, dirY: number, dirZ: number): void {
     this.avatar.getHandWorldPositions(this.leftHandWorld, this.rightHandWorld);
     for (const handPos of [this.leftHandWorld, this.rightHandWorld]) {
       for (let k = 0; k < 2; k++) {
         const mat = new THREE.MeshBasicMaterial({
-          color: k === 0 ? '#a5f3fc' : '#ffffff',
+          color: k === 0 ? '#67e8f9' : '#ffffff',
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.78,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
@@ -1695,16 +1905,47 @@ export class SpacePopScene implements MiniGameScene {
         this.particles.push({
           mesh: wisp,
           mat,
-          vx: (Math.random() - 0.5) * 0.75,
-          vy: -1.1 - Math.random() * 0.85,
-          vz: (Math.random() - 0.5) * 0.75,
-          life: 0.34 + Math.random() * 0.14,
-          maxLife: 0.48,
+          vx: dirX + (Math.random() - 0.5) * 0.55,
+          vy: dirY + (Math.random() - 0.5) * 0.45,
+          vz: dirZ + (Math.random() - 0.5) * 0.55,
+          life: 0.36 + Math.random() * 0.14,
+          maxLife: 0.5,
           isRing: false,
           ringExpandRate: 0,
         });
       }
     }
+  }
+
+  private spawnSwimThrustRing(dirZ: number, dirY: number): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: dirZ < 0 ? '#f97316' : '#22d3ee',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.popRingGeo, mat);
+    ring.position.set(this.avatarX, this.avatarY + 0.9, this.avatarZ + (dirZ > 0 ? 0.35 : -0.35));
+    if (Math.abs(dirZ) > Math.abs(dirY)) {
+      ring.rotation.set(0, 0, 0);
+    } else {
+      ring.rotation.x = Math.PI / 2;
+    }
+    ring.scale.setScalar(0.55);
+    this.scene.add(ring);
+    this.particles.push({
+      mesh: ring,
+      mat,
+      vx: 0,
+      vy: dirY,
+      vz: dirZ,
+      life: 0.36,
+      maxLife: 0.36,
+      isRing: true,
+      ringExpandRate: 2.6,
+    });
   }
 
   private loop = (now: number): void => {
@@ -1749,11 +1990,15 @@ export class SpacePopScene implements MiniGameScene {
   private update(dt: number, now: number, pose: PoseState): void {
     this.animTime += dt;
 
-    // Animate cosmic panoramic backdrop
+    // Animate cosmic panoramic backdrop & floating lab micro-dust motes
     this.nebulaMat.uniforms.uTime.value = this.animTime;
     this.planetGroup.rotation.y += dt * 0.06;
     this.moonPivot.rotation.y += dt * 0.24;
     this.starPoints.rotation.y = Math.sin(this.animTime * 0.05) * 0.06;
+    if (this.dustMotes) {
+      this.dustMotes.position.y = Math.sin(this.animTime * 0.45) * 0.18;
+      this.dustMotes.rotation.y = Math.sin(this.animTime * 0.12) * 0.04;
+    }
 
     // Animate portal vents
     for (const portal of this.portals) {
@@ -1842,8 +2087,10 @@ export class SpacePopScene implements MiniGameScene {
     const isP1 = this.playerIndex === 0;
     const isDemo = pose.demoMode || !pose.detected;
 
-    let demoFlap = false;
+    let demoLift = 0;
     let demoHover = false;
+    let demoDive = false;
+    let demoThrustZ = 0;
 
     if (isDemo) {
       let moveX = 0;
@@ -1860,98 +2107,139 @@ export class SpacePopScene implements MiniGameScene {
         this.demoX += (pose.leanX - this.demoX) * (1 - Math.exp(-7 * dt));
       }
 
-      let moveZ = 0;
       if (isP1) {
         if (this.keysDown.has('KeyW') || this.keysDown.has('KeyE') || (!this.isSplitscreen && this.keysDown.has('ArrowUp'))) {
-          moveZ -= 1;
+          demoThrustZ -= 0.9;
         }
         if (this.keysDown.has('KeyS') || this.keysDown.has('KeyQ') || (!this.isSplitscreen && this.keysDown.has('ArrowDown'))) {
-          moveZ += 1;
+          demoThrustZ += 0.9;
         }
-        demoFlap = this.keysDown.has('Space');
+        if (this.keysDown.has('Space')) demoLift = 0.92;
         demoHover = this.keysDown.has('ShiftLeft');
+        demoDive = this.keysDown.has('KeyC');
       } else {
-        if (this.keysDown.has('ArrowUp') || this.keysDown.has('KeyN')) moveZ -= 1;
-        if (this.keysDown.has('ArrowDown') || this.keysDown.has('KeyM')) moveZ += 1;
-        demoFlap = this.keysDown.has('Enter');
-        demoHover = this.keysDown.has('ControlRight') || this.keysDown.has('ShiftRight');
-      }
-      if (moveZ !== 0) {
-        this.demoDepthZ = Math.max(-1, Math.min(1, this.demoDepthZ + moveZ * dt * 1.9));
+        if (this.keysDown.has('ArrowUp') || this.keysDown.has('KeyN')) demoThrustZ -= 0.9;
+        if (this.keysDown.has('ArrowDown') || this.keysDown.has('KeyM')) demoThrustZ += 0.9;
+        if (this.keysDown.has('Enter') || this.keysDown.has('ShiftRight')) demoLift = 0.92;
+        demoHover = this.keysDown.has('ControlRight');
       }
     }
 
-    // Silky exponential-damped X and Z flight
+    // --- 1. LATERAL X GLIDE ---
     const effectiveLeanX = isDemo ? this.demoX : pose.leanX;
     const targetX = THREE.MathUtils.clamp(effectiveLeanX, -1, 1) * PLAY_MAX_X;
-
-    const rawDepthZ = isDemo
-      ? THREE.MathUtils.clamp((pose.depthZ ?? 0) * 0.5 + this.demoDepthZ, -1, 1)
-      : THREE.MathUtils.clamp(pose.depthZ ?? 0, -1, 1);
-    const targetZ = THREE.MathUtils.lerp(PLAY_MIN_Z, PLAY_MAX_Z, (rawDepthZ + 1) * 0.5);
-
     const prevX = this.avatarX;
-    const prevZ = this.avatarZ;
-    const alphaX = 1 - Math.exp(-9.0 * dt);
-    const alphaZ = 1 - Math.exp(-7.5 * dt);
-    this.avatarX += (targetX - this.avatarX) * alphaX;
-    this.avatarZ += (targetZ - this.avatarZ) * alphaZ;
+    this.avatarX += (targetX - this.avatarX) * (1 - Math.exp(-9.0 * dt));
     this.avatarVx = (this.avatarX - prevX) / dt;
-    this.avatarVz = (this.avatarZ - prevZ) / dt;
 
-    // Continuous stutter-free arm flapping (NO 170ms lock!)
-    const rawFlap = Math.max(0, Math.min(1, pose.flapImpulse ?? 0));
-    const flapStrength = demoFlap ? Math.max(0.75, rawFlap) : rawFlap;
-    const isFlapping = flapStrength > 0.04;
-    this.hoverActive = !isFlapping && Boolean(pose.hoverSpread || demoHover);
+    // --- 2. VELOCITY-BASED 3D FORWARD/BACKWARD SWIM GLIDING (swimThrustZ) ---
+    const poseThrustZ = pose.swimThrustZ ?? 0;
+    const effectiveThrustZ = isDemo
+      ? THREE.MathUtils.clamp(demoThrustZ !== 0 ? demoThrustZ : poseThrustZ, -1, 1)
+      : THREE.MathUtils.clamp(poseThrustZ, -1, 1);
 
-    if (isFlapping) {
-      // Smooth continuous upward Zero-G acceleration every frame
-      const liftAccel = 5.4 + flapStrength * 6.2;
-      if (!this.wasFlapping && this.avatarVy < 0.8) {
-        this.avatarVy = Math.max(this.avatarVy, 0.35) + 0.55;
+    // Integrate swimThrustZ into smooth 3D Z velocity with pleasant Zero-G fluid drag
+    if (Math.abs(effectiveThrustZ) > 0.08) {
+      const zAccel = effectiveThrustZ * 8.5;
+      this.avatarVz = THREE.MathUtils.clamp(this.avatarVz + zAccel * dt, -3.4, 3.4);
+      this.thrustVisualTimer = Math.max(this.thrustVisualTimer, 0.22);
+    } else {
+      // Pleasant fluid glide drag
+      this.avatarVz *= Math.exp(-2.6 * dt);
+      // Gentle depthZ nudge when standing/stepping without active stroke
+      if (!isDemo && Math.abs(pose.depthZ ?? 0) > 0.15) {
+        const depthTargetZ = THREE.MathUtils.lerp(
+          PLAY_MIN_Z,
+          PLAY_MAX_Z,
+          (THREE.MathUtils.clamp(pose.depthZ ?? 0, -1, 1) + 1) * 0.5
+        );
+        this.avatarVz += THREE.MathUtils.clamp((depthTargetZ - this.avatarZ) * 0.9, -1.2, 1.2) * dt;
+      }
+    }
+
+    this.avatarZ += this.avatarVz * dt;
+    if (this.avatarZ < PLAY_MIN_Z) {
+      this.avatarZ = PLAY_MIN_Z;
+      this.avatarVz = Math.max(0, this.avatarVz * -0.15);
+    } else if (this.avatarZ > PLAY_MAX_Z) {
+      this.avatarZ = PLAY_MAX_Z;
+      this.avatarVz = Math.min(0, this.avatarVz * -0.15);
+    }
+
+    this.swimmingForward = effectiveThrustZ < -0.14 || this.avatarVz < -0.65;
+    this.swimmingBackward = effectiveThrustZ > 0.14 || this.avatarVz > 0.65;
+
+    // --- 3. INTUITIVE VERTICAL 3D SWIMMING (UP / HOVER / DIVE / NOTICEABLE SINKING) ---
+    const swimLift = Math.max(
+      0,
+      Math.min(1, Math.max(pose.swimLiftY ?? 0, pose.flapImpulse ?? 0, demoLift))
+    );
+    const isSwimmingUp = swimLift > 0.06;
+    this.divingActive = !isSwimmingUp && (pose.swimState === 'diving' || pose.duckAmount > 0.45 || demoDive);
+    this.hoverActive =
+      !isSwimmingUp &&
+      !this.divingActive &&
+      (pose.swimState === 'hovering' || Boolean(pose.hoverSpread) || demoHover);
+
+    if (isSwimmingUp) {
+      const liftAccel = 5.6 + swimLift * 6.4;
+      if (!this.wasFlapping && this.avatarVy < 0.75) {
+        this.avatarVy = Math.max(this.avatarVy, 0.25) + 0.55;
       }
       this.avatarVy = Math.min(3.5, this.avatarVy + liftAccel * dt);
-      this.thrustVisualTimer = 0.24;
-
-      if (now - this.lastWispAt >= 85) {
-        this.lastWispAt = now;
-        this.spawnHandAirWisps();
-      }
+      this.thrustVisualTimer = 0.26;
       if (now - this.lastFlapAudioAt >= 260) {
         this.lastFlapAudioAt = now;
         soundEngine.playWingFlap();
       }
     } else if (this.hoverActive) {
-      // Rock-steady forgiving Zero-G Hover (450ms grace built into PoseEngine)
-      this.avatarVy *= Math.exp(-12.0 * dt);
+      // Smooth brake & rock-steady hover
+      this.avatarVy *= Math.exp(-11.5 * dt);
+    } else if (this.divingActive) {
+      // Smooth downward dive (-2.2 m/s)
+      this.avatarVy += (-2.2 - this.avatarVy) * (1 - Math.exp(-5.5 * dt));
     } else {
-      // Gentle, weightless Zero-G drift (~0.62 m/s² instead of heavy falling!)
-      this.avatarVy = Math.max(-1.15, this.avatarVy - 0.62 * dt);
-      // Soft air-viscosity damping
-      this.avatarVy *= Math.exp(-0.45 * dt);
+      // Idle = Noticeable steady sinking toward the chamber floor (-1.05 m/s)
+      const sinkTarget = -1.05;
+      this.avatarVy += (sinkTarget - this.avatarVy) * (1 - Math.exp(-2.8 * dt));
     }
-    this.wasFlapping = isFlapping;
+    this.wasFlapping = isSwimmingUp;
 
     this.avatarY += this.avatarVy * dt;
 
-    // Soft Zero-G floor & ceiling cushions
+    // Soft cushioned floor landing & ceiling cushion
     if (this.avatarY < PLAY_MIN_Y) {
       this.avatarY = PLAY_MIN_Y;
-      this.avatarVy = Math.max(0, this.avatarVy * -0.15);
+      this.avatarVy = Math.max(0, this.avatarVy * -0.12);
     } else if (this.avatarY > PLAY_MAX_Y) {
       this.avatarY = PLAY_MAX_Y;
       this.avatarVy = Math.min(0, this.avatarVy * -0.2);
     }
 
-    // Gentle weightless ±0.05m breathing bob + full 3D astronaut flight banking
-    const zeroGBob = Math.sin(this.animTime * 2.5) * 0.05;
+    // --- 4. DIRECTIONAL SWIM THRUST PARTICLES & RINGS (OPPOSITE TO STROKE) ---
+    if ((isSwimmingUp || Math.abs(effectiveThrustZ) > 0.14) && now - this.lastWispAt >= 80) {
+      this.lastWispAt = now;
+      const streamY = isSwimmingUp ? -1.45 : -0.25;
+      const streamZ = Math.abs(effectiveThrustZ) > 0.14 ? -effectiveThrustZ * 2.4 : 0;
+      this.spawnHandAirWisps(-this.avatarVx * 0.25, streamY, streamZ);
+    }
+    if ((isSwimmingUp || Math.abs(effectiveThrustZ) > 0.2) && now - this.lastSwimRingAt >= 280) {
+      this.lastSwimRingAt = now;
+      const ringZ = Math.abs(effectiveThrustZ) > 0.2 ? -effectiveThrustZ * 2.2 : 0;
+      const ringY = isSwimmingUp ? -1.4 : 0;
+      this.spawnSwimThrustRing(ringZ, ringY);
+    }
+
+    // Gentle weightless ±0.04m breathing bob when hovering/floating + full 3D swimmer pose
+    const zeroGBob = this.avatarY <= PLAY_MIN_Y + 0.02 ? 0 : Math.sin(this.animTime * 2.5) * 0.04;
     this.avatar.setFlightVelocity?.(this.avatarVx, this.avatarVy, this.avatarVz);
     this.avatar.setTilt(
-      THREE.MathUtils.clamp(-this.avatarVx * 0.045, -0.28, 0.28),
-      THREE.MathUtils.clamp(this.avatarVz * 0.035 + this.avatarVy * 0.04, -0.22, 0.22)
+      THREE.MathUtils.clamp(-this.avatarVx * 0.04, -0.24, 0.24),
+      0
     );
-    this.avatar.setWindSpeed(0.35 + Math.min(0.85, Math.abs(this.avatarVy) * 0.28));
+    this.avatar.setWindSpeed(
+      0.35 + Math.min(1.0, Math.hypot(this.avatarVy, this.avatarVz) * 0.32)
+    );
     this.avatar.updateFromPose(
       pose,
       this.avatarX,
@@ -1974,6 +2262,8 @@ export class SpacePopScene implements MiniGameScene {
     posAttr.needsUpdate = true;
 
     this.depthBandMesh.position.z = this.avatarZ;
+    this.wallDepthLeft.position.z = this.avatarZ;
+    this.wallDepthRight.position.z = this.avatarZ;
   }
 
   private updateBubbles(dt: number, now: number): void {
@@ -2184,6 +2474,7 @@ export class SpacePopScene implements MiniGameScene {
 
       if (p.isRing) {
         p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
         const s = 1 + (1 - ratio) * p.ringExpandRate;
         p.mesh.scale.setScalar(s);
       } else {
@@ -2260,8 +2551,14 @@ export class SpacePopScene implements MiniGameScene {
     let statusLabel: string | undefined;
     if (this.hoverActive) {
       statusLabel = 'ZERO-G HOVER';
+    } else if (this.divingActive) {
+      statusLabel = 'ABTAUCHEN';
+    } else if (this.swimmingForward) {
+      statusLabel = 'BRUSTSCHWIMMEN VOR';
+    } else if (this.swimmingBackward) {
+      statusLabel = 'ZURÜCKRUDERN';
     } else if (this.thrustVisualTimer > 0) {
-      statusLabel = 'ZERO-G SCHUB';
+      statusLabel = 'SCHWIMMEN HOCH';
     }
 
     this.onHudUpdate({

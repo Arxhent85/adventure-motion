@@ -151,109 +151,117 @@ export function createPbrTextureSet(
       let rough = 0.7;
 
       if (kind === 'canyon-rock') {
-        // Stratified warm red-ochre sandstone with warped bedding planes & grit
-        const warp = periodicFbm(u, v, 4, 4, 11) * 0.16;
-        const strata = Math.sin((v + warp) * Math.PI * 14) * 0.5 + 0.5;
+        // High-contrast stratified warm red-ochre sandstone with crisp cracks & deep AO crevices
+        const warp = periodicFbm(u, v, 4, 4, 11) * 0.17;
+        const strata = Math.sin((v + warp) * Math.PI * 16) * 0.5 + 0.5;
+        const strataSharp = Math.pow(strata, 1.35);
         const fine = periodicFbm(u, v, 16, 3, 29);
-        const crack = Math.pow(periodicCellular(u, v, 6, 47), 0.7);
-        const crevice = crack < 0.16 ? crack / 0.16 : 1.0;
+        const crack = Math.pow(periodicCellular(u, v, 6, 47), 0.65);
+        const crevice = crack < 0.22 ? crack / 0.22 : 1.0;
+        const edgeLip = crack >= 0.22 && crack < 0.29 ? 1.14 : 1.0;
 
-        const baseR = lerp(164, 224, strata * 0.65 + fine * 0.35);
-        const baseG = lerp(82, 138, strata * 0.6 + fine * 0.4);
-        const baseB = lerp(52, 86, strata * 0.5 + fine * 0.5);
+        const baseR = lerp(138, 236, strataSharp * 0.68 + fine * 0.32);
+        const baseG = lerp(62, 136, strataSharp * 0.62 + fine * 0.38);
+        const baseB = lerp(38, 80, strataSharp * 0.52 + fine * 0.48);
 
-        const shade = lerp(0.58, 1.05, crevice);
+        const shade = lerp(0.36, 1.08, crevice) * edgeLip;
         r = baseR * shade;
         g = baseG * shade;
         b = baseB * shade;
 
-        height = (strata * 0.45 + fine * 0.35 + crevice * 0.2) * crevice;
-        rough = lerp(0.95, 0.72, strata * 0.5 + fine * 0.3);
+        height = (strataSharp * 0.48 + fine * 0.28 + crevice * 0.24) * crevice;
+        rough = lerp(0.96, 0.64, strataSharp * 0.55 + fine * 0.3);
       } else if (kind === 'alpine-rock') {
-        // Layered wet granite & mossy slate
+        // Crisp layered wet granite & mossy slate with deep fracture shadows
         const n1 = periodicFbm(u, v, 6, 4, 61);
         const n2 = periodicFbm(u * 2.0, v * 0.5, 8, 3, 73);
         const cell = periodicCellular(u, v, 7, 89);
-        const moss = Math.max(0, (n1 - 0.58) * 2.4) * (1 - cell * 0.4);
-        const wetStreak = Math.max(0, Math.sin((u * 6 + n1 * 1.5) * Math.PI * 2) - 0.55) * 2.2;
+        const fracture = cell < 0.2 ? cell / 0.2 : 1.0;
+        const edgeHi = cell >= 0.2 && cell < 0.27 ? 1.16 : 1.0;
+        const moss = Math.max(0, (n1 - 0.56) * 2.5) * (1 - cell * 0.35);
+        const wetStreak = Math.max(0, Math.sin((u * 6 + n1 * 1.5) * Math.PI * 2) - 0.52) * 2.2;
 
-        const rockR = lerp(68, 132, n1 * 0.55 + cell * 0.45);
-        const rockG = lerp(78, 140, n1 * 0.55 + cell * 0.45);
-        const rockB = lerp(88, 148, n2 * 0.5 + cell * 0.5);
+        const rockR = lerp(48, 138, n1 * 0.52 + cell * 0.48) * lerp(0.4, 1.04, fracture) * edgeHi;
+        const rockG = lerp(56, 146, n1 * 0.52 + cell * 0.48) * lerp(0.4, 1.04, fracture) * edgeHi;
+        const rockB = lerp(66, 154, n2 * 0.48 + cell * 0.52) * lerp(0.42, 1.04, fracture) * edgeHi;
 
-        r = lerp(rockR, 64, moss * 0.75);
-        g = lerp(rockG, 118, moss * 0.8);
-        b = lerp(rockB, 62, moss * 0.65);
+        r = lerp(rockR, 48, moss * 0.78);
+        g = lerp(rockG, 126, moss * 0.84);
+        b = lerp(rockB, 46, moss * 0.7);
 
-        height = cell * 0.5 + n1 * 0.35 + n2 * 0.15;
-        rough = lerp(0.88, 0.32, Math.min(1, wetStreak * 0.75 + moss * 0.15));
+        height = (cell * 0.52 + n1 * 0.32 + n2 * 0.16) * fracture;
+        rough = lerp(0.92, 0.26, Math.min(1, wetStreak * 0.8 + moss * 0.15));
       } else if (kind === 'wood-plank') {
-        // Weathered adventure timber planks with grain, knots, and seams
+        // High-contrast weathered timber planks with deep dark bevel seams & crisp grain
         const plankCount = 4;
         const plankV = (v * plankCount) % 1;
         const plankIdx = Math.floor(v * plankCount);
         const seamDist = Math.min(plankV, 1 - plankV);
-        const seam = seamDist < 0.045 ? seamDist / 0.045 : 1.0;
+        const seam = seamDist < 0.055 ? seamDist / 0.055 : 1.0;
+        const bevelHi = seamDist >= 0.055 && seamDist < 0.085 ? 1.14 : 1.0;
 
-        const grainWarp = periodicFbm(u, v, 4, 3, 101 + plankIdx * 7) * 0.18;
+        const grainWarp = periodicFbm(u, v, 4, 3, 101 + plankIdx * 7) * 0.2;
         const grain =
-          Math.sin((v * 26 + grainWarp * 14 + plankIdx * 1.9) * Math.PI) * 0.5 + 0.5;
-        const fiber = periodicFbm(u * 0.5, v * 4.0, 12, 3, 131);
-        const plankTone = 0.88 + (plankIdx % 3) * 0.08;
+          Math.pow(Math.sin((v * 30 + grainWarp * 16 + plankIdx * 1.9) * Math.PI) * 0.5 + 0.5, 1.3);
+        const fiber = periodicFbm(u * 0.5, v * 4.5, 12, 3, 131);
+        const plankTone = 0.82 + (plankIdx % 3) * 0.11;
 
-        r = lerp(108, 178, grain * 0.55 + fiber * 0.45) * plankTone * lerp(0.45, 1.0, seam);
-        g = lerp(64, 118, grain * 0.55 + fiber * 0.45) * plankTone * lerp(0.42, 1.0, seam);
-        b = lerp(34, 68, grain * 0.5 + fiber * 0.5) * plankTone * lerp(0.4, 1.0, seam);
+        const seamShade = lerp(0.24, 1.0, seam) * bevelHi;
+        r = lerp(92, 192, grain * 0.58 + fiber * 0.42) * plankTone * seamShade;
+        g = lerp(50, 124, grain * 0.58 + fiber * 0.42) * plankTone * seamShade;
+        b = lerp(24, 68, grain * 0.52 + fiber * 0.48) * plankTone * seamShade;
 
-        height = (0.35 + grain * 0.35 + fiber * 0.3) * seam;
-        rough = lerp(0.92, 0.62, grain * 0.6 + seam * 0.4);
+        height = (0.3 + grain * 0.42 + fiber * 0.28) * seam;
+        rough = lerp(0.94, 0.54, grain * 0.65 + seam * 0.35);
       } else if (kind === 'rail-metal') {
-        // Brushed directional steel with subtle rivets & joint seams
-        const brush = periodicFbm(u * 0.25, v * 3.5, 16, 3, 157);
+        // Crisp brushed steel with darker welded joint seams & raised specular rivets
+        const brush = periodicFbm(u * 0.25, v * 4.0, 16, 3, 157);
         const sheen = periodicNoise(u, v, 8, 173);
-        const seamBand = Math.abs(v - 0.5) < 0.025 ? 0.65 : 1.0;
+        const seamBand = Math.abs(v - 0.5) < 0.03 ? 0.42 : 1.0;
+        const seamEdge = Math.abs(v - 0.5) >= 0.03 && Math.abs(v - 0.5) < 0.05 ? 1.16 : 1.0;
 
-        // Small rivets along the seam
+        // Raised rivets with dark AO ring & bright metallic crown
         const rivetU = ((u * 8) % 1) - 0.5;
         const rivetV = (v - 0.5) * 8;
         const rivetDist = Math.hypot(rivetU, rivetV);
-        const rivet = rivetDist < 0.16 ? 1.0 - rivetDist / 0.16 : 0.0;
+        const rivetCrown = rivetDist < 0.15 ? 1.0 - rivetDist / 0.15 : 0.0;
+        const rivetAo = rivetDist >= 0.15 && rivetDist < 0.23 ? 0.58 : 1.0;
 
-        const base = lerp(176, 226, brush * 0.65 + sheen * 0.35) * seamBand;
-        r = base + rivet * 24;
-        g = base + 4 + rivet * 24;
-        b = base + 12 + rivet * 28;
+        const base = lerp(152, 232, brush * 0.68 + sheen * 0.32) * seamBand * seamEdge * rivetAo;
+        r = base + rivetCrown * 42;
+        g = base + 5 + rivetCrown * 42;
+        b = base + 14 + rivetCrown * 46;
 
-        height = 0.5 + (brush - 0.5) * 0.22 + rivet * 0.42 - (1 - seamBand) * 0.35;
-        rough = lerp(0.36, 0.16, brush * 0.7 + sheen * 0.3);
+        height = 0.48 + (brush - 0.5) * 0.28 + rivetCrown * 0.52 - (1 - seamBand) * 0.44;
+        rough = lerp(0.38, 0.12, brush * 0.72 + sheen * 0.28);
       } else if (kind === 'raft-rubber') {
-        // Woven hypalon grip pattern with satin finish
+        // Tactile woven hypalon grip diamond grid with crisp micro-shadow grooves
         const gridU = Math.sin(u * Math.PI * 36);
         const gridV = Math.sin(v * Math.PI * 36);
-        const weave = (gridU * gridV) * 0.5 + 0.5;
+        const weave = Math.pow(gridU * gridV * 0.5 + 0.5, 1.35);
         const micro = periodicFbm(u, v, 12, 2, 199);
 
-        const lum = lerp(188, 232, weave * 0.55 + micro * 0.45);
+        const lum = lerp(164, 240, weave * 0.65 + micro * 0.35);
         r = lum;
         g = lum;
         b = lum;
 
-        height = 0.35 + weave * 0.45 + micro * 0.2;
-        rough = lerp(0.58, 0.34, weave * 0.65 + micro * 0.35);
+        height = 0.28 + weave * 0.56 + micro * 0.16;
+        rough = lerp(0.62, 0.28, weave * 0.7 + micro * 0.3);
       } else {
-        // Woven expedition fabric / canvas
+        // Crisp cross-hatch woven expedition fabric with subtle darker thread troughs
         const warpThread = Math.sin(u * Math.PI * 48) * 0.5 + 0.5;
         const weftThread = Math.sin(v * Math.PI * 48) * 0.5 + 0.5;
-        const weave = (warpThread + weftThread) * 0.5;
+        const weave = Math.pow((warpThread + weftThread) * 0.5, 1.25);
         const slub = periodicFbm(u, v, 10, 3, 227);
 
-        const lum = lerp(196, 240, weave * 0.5 + slub * 0.5);
+        const lum = lerp(176, 246, weave * 0.58 + slub * 0.42);
         r = lum;
         g = lum;
         b = lum;
 
-        height = 0.35 + weave * 0.4 + slub * 0.25;
-        rough = lerp(0.92, 0.72, weave * 0.5 + slub * 0.5);
+        height = 0.28 + weave * 0.5 + slub * 0.22;
+        rough = lerp(0.94, 0.68, weave * 0.55 + slub * 0.45);
       }
 
       aData[idx] = clampByte(r);

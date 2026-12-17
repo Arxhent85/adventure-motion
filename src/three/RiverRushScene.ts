@@ -472,26 +472,26 @@ export class RiverRushScene implements MiniGameScene {
     this.woodTextures = createPbrTextureSet('wood-plank', 2, 1);
     this.rockTextures = createPbrTextureSet('alpine-rock', 2, 2);
 
-    // Iconic Kinect Adventures Golden Adventure Pin
-    this.pinGeo = this.trackGeo(new THREE.OctahedronGeometry(0.3, 0));
-    this.pinGeo.scale(1.0, 1.15, 0.48);
-    this.pinRingGeo = this.trackGeo(new THREE.TorusGeometry(0.42, 0.058, 8, 20));
+    // Iconic Kinect Adventures Golden Adventure Pin (bright star core + high-contrast dark-bronze outer rim)
+    this.pinGeo = this.trackGeo(new THREE.OctahedronGeometry(0.31, 0));
+    this.pinGeo.scale(1.0, 1.16, 0.48);
+    this.pinRingGeo = this.trackGeo(new THREE.TorusGeometry(0.43, 0.07, 8, 20));
     this.pinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#fef08a',
         emissive: '#f59e0b',
-        emissiveIntensity: 1.5,
-        metalness: 0.72,
-        roughness: 0.16,
+        emissiveIntensity: 1.65,
+        metalness: 0.78,
+        roughness: 0.14,
       })
     );
     this.pinRingMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ffc82c',
-        emissive: '#d97706',
-        emissiveIntensity: 0.95,
-        metalness: 0.85,
-        roughness: 0.2,
+        color: '#5c2d0c',
+        emissive: '#b45309',
+        emissiveIntensity: 0.45,
+        metalness: 0.88,
+        roughness: 0.22,
       })
     );
 
@@ -525,13 +525,13 @@ export class RiverRushScene implements MiniGameScene {
     this.riverRockGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
     this.riverRockMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#6b7280',
+        color: '#4b5563',
         map: this.rockTextures.map,
         bumpMap: this.rockTextures.bumpMap,
-        bumpScale: 0.25,
+        bumpScale: 0.38,
         roughnessMap: this.rockTextures.roughnessMap,
-        roughness: 0.78,
-        metalness: 0.08,
+        roughness: 0.76,
+        metalness: 0.1,
       })
     );
 
@@ -549,32 +549,32 @@ export class RiverRushScene implements MiniGameScene {
     this.driftwoodGeo = this.trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 3.4, 10));
     this.driftwoodMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#7c5333',
+        color: '#5e3b20',
         map: this.woodTextures.map,
         bumpMap: this.woodTextures.bumpMap,
-        bumpScale: 0.18,
+        bumpScale: 0.26,
         roughnessMap: this.woodTextures.roughnessMap,
-        roughness: 0.88,
+        roughness: 0.86,
       })
     );
 
     this.bridgeBeamGeo = this.trackGeo(new THREE.BoxGeometry(10.8, 0.58, 0.72));
     this.bridgeBeamMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#854d27',
+        color: '#6b3818',
         map: this.woodTextures.map,
         bumpMap: this.woodTextures.bumpMap,
-        bumpScale: 0.16,
-        roughness: 0.82,
+        bumpScale: 0.24,
+        roughness: 0.8,
       })
     );
-    this.bridgeStripeGeo = this.trackGeo(new THREE.BoxGeometry(10.6, 0.2, 0.78));
+    this.bridgeStripeGeo = this.trackGeo(new THREE.BoxGeometry(10.6, 0.22, 0.8));
     this.bridgeStripeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ef4444',
-        emissive: '#dc2626',
-        emissiveIntensity: 0.85,
-        roughness: 0.35,
+        color: '#dc2626',
+        emissive: '#ef4444',
+        emissiveIntensity: 1.05,
+        roughness: 0.3,
       })
     );
     this.bridgePostGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 3.6, 8));
@@ -608,11 +608,11 @@ export class RiverRushScene implements MiniGameScene {
     this.rampDeckGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 0.22, 4.4));
     this.rampDeckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#b45309',
+        color: '#9a4308',
         map: this.woodTextures.map,
         bumpMap: this.woodTextures.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.72,
+        bumpScale: 0.24,
+        roughness: 0.7,
       })
     );
     this.rampStripeGeo = this.trackGeo(new THREE.BoxGeometry(2.4, 0.06, 0.48));

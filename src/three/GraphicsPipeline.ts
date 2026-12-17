@@ -30,7 +30,11 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float edge = smoothstep(0.28, 1.02, dist);
   float deepEdge = smoothstep(0.52, 1.08, dist);
 
-  vec3 col = inputColor.rgb;
+  // Safe, strictly clamped post-tonemap contrast & saturation punch (zero NaN/Inf wrap)
+  vec3 col = clamp(max(inputColor.rgb, vec3(0.0)), 0.0, 1.0);
+  col = clamp((col - 0.5) * 1.12 + 0.485, 0.0, 1.0);
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = clamp(mix(vec3(luma), col, 1.10), 0.0, 1.0);
 
   // Cinematic, unmistakable crimson damage vignette + brief warm-red screen pulse
   if (uHitFlash > 0.001) {
@@ -51,7 +55,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
     col += boostTint * deepEdge * uBoost * 0.24;
   }
 
-  outputColor = vec4(col, inputColor.a);
+  outputColor = vec4(clamp(col, 0.0, 1.0), inputColor.a);
 }
 `;
 
@@ -195,7 +199,8 @@ export class GraphicsPipeline {
         });
         effects.push(chromaticEffect);
       }
-      effects.push(overlayEffect, vignetteEffect, toneMappingEffect);
+      // Run overlayEffect (clamped contrast + saturation + hit/boost) AFTER ACES ToneMappingEffect
+      effects.push(vignetteEffect, toneMappingEffect, overlayEffect);
 
       const effectPass = new EffectPass(this.camera, ...effects);
       composer.addPass(effectPass);

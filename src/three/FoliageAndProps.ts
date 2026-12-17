@@ -169,6 +169,7 @@ export class FoliageField {
   // Hero rocky canyon stone arches (canyon theme)
   private archInstanced: THREE.InstancedMesh | null = null;
   private archTextures: PbrTextureSet | null = null;
+  private boulderTextures: PbrTextureSet | null = null;
   private archSlots: PropSlot[] = [];
 
   // Single-draw-call soaring canyon birds (left & right flapping wings)
@@ -350,12 +351,21 @@ export class FoliageField {
 
   private buildBoulders(count: number): void {
     const geo = this.trackGeo(new THREE.DodecahedronGeometry(1.15, 1));
+    this.boulderTextures = createPbrTextureSet(
+      this.theme === 'canyon' ? 'canyon-rock' : 'alpine-rock',
+      2,
+      2
+    );
     const mat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: this.theme === 'canyon' ? '#9c5a3b' : '#52606b',
-        roughness: 0.94,
+        color: this.theme === 'canyon' ? '#b36744' : '#647482',
+        map: this.boulderTextures.map,
+        bumpMap: this.boulderTextures.bumpMap,
+        bumpScale: 0.34,
+        roughnessMap: this.boulderTextures.roughnessMap,
+        roughness: 0.92,
         metalness: 0.0,
-        envMapIntensity: 0.22,
+        envMapIntensity: 0.2,
       })
     );
     this.boulderInstanced = new THREE.InstancedMesh(geo, mat, count);
@@ -451,13 +461,14 @@ export class FoliageField {
     this.archTextures = createPbrTextureSet('canyon-rock', 4, 2);
     const archMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#a85738',
+        color: '#b05a38',
         map: this.archTextures.map,
         bumpMap: this.archTextures.bumpMap,
-        bumpScale: 0.22,
-        roughness: 0.94,
+        bumpScale: 0.38,
+        roughnessMap: this.archTextures.roughnessMap,
+        roughness: 0.92,
         metalness: 0.0,
-        envMapIntensity: 0.2,
+        envMapIntensity: 0.18,
       })
     );
     this.archInstanced = new THREE.InstancedMesh(archGeo, archMat, count);
@@ -739,6 +750,7 @@ export class FoliageField {
     this.grassInstanced.dispose();
     this.archInstanced?.dispose();
     this.archTextures?.dispose();
+    this.boulderTextures?.dispose();
     this.birdLeftWingInstanced.dispose();
     this.birdRightWingInstanced.dispose();
     this.moteTexture.dispose();

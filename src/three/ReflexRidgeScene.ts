@@ -352,26 +352,26 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.woodTextures = createPbrTextureSet('wood-plank', 2, 1);
     this.railTextures = createPbrTextureSet('rail-metal', 1, 24);
 
-    // Iconic Kinect Adventures Golden Adventure Pin (faceted star-diamond core + gleaming outer halo ring)
-    this.coinGeo = this.trackGeo(new THREE.OctahedronGeometry(0.28, 0));
-    this.coinGeo.scale(1.0, 1.15, 0.48);
-    this.coinRingGeo = this.trackGeo(new THREE.TorusGeometry(0.39, 0.055, 8, 20));
+    // Iconic Kinect Adventures Golden Adventure Pin (bright star core + high-contrast dark-bronze outer rim)
+    this.coinGeo = this.trackGeo(new THREE.OctahedronGeometry(0.29, 0));
+    this.coinGeo.scale(1.0, 1.16, 0.48);
+    this.coinRingGeo = this.trackGeo(new THREE.TorusGeometry(0.41, 0.068, 8, 20));
     this.coinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#fef08a',
         emissive: '#f59e0b',
-        emissiveIntensity: 1.5,
-        metalness: 0.72,
-        roughness: 0.16,
+        emissiveIntensity: 1.65,
+        metalness: 0.78,
+        roughness: 0.14,
       })
     );
     this.coinRingMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ffc82c',
-        emissive: '#d97706',
-        emissiveIntensity: 0.95,
-        metalness: 0.85,
-        roughness: 0.2,
+        color: '#5c2d0c',
+        emissive: '#b45309',
+        emissiveIntensity: 0.45,
+        metalness: 0.88,
+        roughness: 0.22,
       })
     );
 
@@ -394,35 +394,35 @@ export class ReflexRidgeScene implements MiniGameScene {
     this.sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.12, 0));
     this.ringGeo = this.trackGeo(new THREE.RingGeometry(0.28, 0.42, 22));
 
-    // Duck high barrier (vibrant red-coral emissive)
-    this.duckBarGeo = this.trackGeo(new THREE.CapsuleGeometry(0.3, 3.6, 8, 16));
+    // Duck high barrier (high-contrast crimson-red bar clearly readable 40m ahead)
+    this.duckBarGeo = this.trackGeo(new THREE.CapsuleGeometry(0.32, 3.65, 8, 16));
     this.duckBarMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ef4444',
-        emissive: '#dc2626',
-        emissiveIntensity: 1.05,
-        roughness: 0.28,
-        metalness: 0.2,
+        color: '#dc2626',
+        emissive: '#b91c1c',
+        emissiveIntensity: 1.15,
+        roughness: 0.24,
+        metalness: 0.26,
       })
     );
-    this.postGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 2.25, 10));
+    this.postGeo = this.trackGeo(new THREE.CylinderGeometry(0.12, 0.14, 2.25, 10));
     this.postMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#64748b',
-        metalness: 0.78,
-        roughness: 0.25,
+        color: '#273244',
+        metalness: 0.82,
+        roughness: 0.24,
       })
     );
 
     // Jump hurdle + luminous cyan "Jump for Speed" boost pad
-    this.jumpHurdleGeo = this.trackGeo(new THREE.CapsuleGeometry(0.23, 3.3, 8, 16));
+    this.jumpHurdleGeo = this.trackGeo(new THREE.CapsuleGeometry(0.25, 3.35, 8, 16));
     this.jumpHurdleMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#38bdf8',
+        color: '#0284c7',
         emissive: '#0ea5e9',
-        emissiveIntensity: 1.3,
-        roughness: 0.22,
-        metalness: 0.25,
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+        metalness: 0.3,
       })
     );
     this.boostPadGeo = this.trackGeo(new THREE.PlaneGeometry(2.5, 3.2));
@@ -439,15 +439,15 @@ export class ReflexRidgeScene implements MiniGameScene {
     );
 
     // Dodge canyon barrier (dark timber/iron gate + hazard chevrons + glowing violet energy trim)
-    this.dodgeWallGeo = this.trackGeo(new THREE.BoxGeometry(1.78, 2.05, 0.36));
+    this.dodgeWallGeo = this.trackGeo(new THREE.BoxGeometry(1.78, 2.05, 0.38));
     this.dodgeWallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#3b2c3d',
+        color: '#2b1f33',
         map: this.woodTextures.map,
         bumpMap: this.woodTextures.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.72,
-        metalness: 0.22,
+        bumpScale: 0.24,
+        roughness: 0.7,
+        metalness: 0.28,
       })
     );
     this.dodgeTrimGeo = this.trackGeo(new THREE.BoxGeometry(1.94, 0.16, 0.48));
@@ -505,10 +505,10 @@ export class ReflexRidgeScene implements MiniGameScene {
         color: '#e2e8f0',
         map: this.railTextures.map,
         bumpMap: this.railTextures.bumpMap,
-        bumpScale: 0.04,
+        bumpScale: 0.09,
         roughnessMap: this.railTextures.roughnessMap,
-        metalness: 0.88,
-        roughness: 0.22,
+        metalness: 0.9,
+        roughness: 0.2,
       })
     );
     const leftRail = new THREE.Mesh(railGeo, railMat);
