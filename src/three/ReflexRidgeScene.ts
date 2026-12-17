@@ -170,9 +170,12 @@ export class ReflexRidgeScene implements MiniGameScene {
   private calloutId = 1;
   private callouts: { id: number; text: string; color: string; expiresAt: number }[] = [];
 
-  // Jump smoothing
+  // True parabolic jump physics
   private jumpVisualY = 0;
+  private jumpVy = 0;
+  private isAirborne = false;
   private wasJumping = false;
+  private cartPitch = 0;
   private pauseHoldMs = 0;
 
   // Photo trigger flags
@@ -1003,19 +1006,34 @@ export class ReflexRidgeScene implements MiniGameScene {
     }
 
     this.elapsedPlay += dt;
-    // Hands-Up-Jump: raising both hands OR physical jump triggers jump cleanly!
+    // Hands-Up-Jump: rising edge only triggers true parabolic jump (0% unwanted hopping when standing!)
     const isJumping = pose.stance === 'jumping' || Boolean(pose.handsRaisedJump);
-    if (isJumping && !this.wasJumping) {
+    if (isJumping && !this.wasJumping && !this.isAirborne) {
+      this.isAirborne = true;
+      this.jumpVy = 9.8; // Peak ~2.28m, airtime ~0.93s with gravity 21.0
       soundEngine.playJump();
       this.spawnBurst(pose.leanX * 1.1, 0.25, 0.2, '#38bdf8', 10, true);
-    } else if (!isJumping && this.wasJumping) {
-      this.actionCamera.addLandingThud(0.45);
     }
     this.wasJumping = isJumping;
 
-    const targetJumpY = isJumping ? 0.85 : 0;
-    this.jumpVisualY += (targetJumpY - this.jumpVisualY) * Math.min(1, dt * 14);
-    this.cartGroup.position.y = this.jumpVisualY * 0.45;
+    if (this.isAirborne) {
+      this.jumpVy -= 21.0 * dt;
+      this.jumpVisualY += this.jumpVy * dt;
+      if (this.jumpVisualY <= 0) {
+        this.jumpVisualY = 0;
+        this.jumpVy = 0;
+        this.isAirborne = false;
+        this.actionCamera.addLandingThud(0.45);
+        this.spawnBurst(pose.leanX * 1.1, 0.12, 0.15, '#fde68a', 7, false);
+      }
+    }
+
+    this.cartGroup.position.y = this.jumpVisualY * 0.72;
+    const targetCartPitch = this.isAirborne
+      ? THREE.MathUtils.clamp(this.jumpVy * 0.036, -0.26, 0.34)
+      : 0;
+    this.cartPitch += (targetCartPitch - this.cartPitch) * Math.min(1, dt * 12);
+    this.cartGroup.rotation.x = this.cartPitch;
 
     // Speed & Boost logic
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
@@ -1121,7 +1139,7 @@ export class ReflexRidgeScene implements MiniGameScene {
           dodgedCleanly = pose.stance === 'ducking';
         } else if (ob.kind === 'jump') {
           dodgedCleanly =
-            pose.stance === 'jumping' || Boolean(pose.handsRaisedJump) || this.jumpVisualY > 0.35;
+            this.jumpVisualY > 0.55 || pose.stance === 'jumping' || Boolean(pose.handsRaisedJump);
         } else if (ob.kind === 'dodge-right') {
           dodgedCleanly = playerX > 0.22;
         } else if (ob.kind === 'dodge-left') {
@@ -1341,6 +1359,10 @@ export class ReflexRidgeScene implements MiniGameScene {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.jumpVisualY = 0;
+    this.jumpVy = 0;
+    this.isAirborne = false;
+    this.wasJumping = false;
 
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.finishTimeoutId !== null) clearTimeout(this.finishTimeoutId);

@@ -6,10 +6,11 @@ import {
   UserCheck,
   Users,
   ArrowLeft,
+  AlertTriangle,
 } from 'lucide-react';
 import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
-import type { PlayerMode } from '../types/game';
+import type { PlayerMode, Stance, ZoneStatus } from '../types/game';
 import { CameraPiP } from './CameraPiP';
 
 interface CalibrationScreenProps {
@@ -18,13 +19,21 @@ interface CalibrationScreenProps {
   playerMode?: PlayerMode;
 }
 
+function isZoneSafe(status?: ZoneStatus): boolean {
+  return !status || status === 'ok';
+}
+
+function isZoneViolation(status?: ZoneStatus): boolean {
+  return status === 'too-center' || status === 'too-edge';
+}
+
 const PlayerSilhouetteSvg: React.FC<{ active: boolean; color: string }> = ({
   active,
   color,
 }) => (
   <svg
     viewBox="0 0 80 120"
-    className={`w-10 h-14 sm:w-12 sm:h-16 transition-opacity duration-200 ${
+    className={`w-9 h-12 sm:w-12 sm:h-16 transition-opacity duration-200 ${
       active ? 'opacity-90' : 'opacity-50'
     }`}
     fill="none"
@@ -57,6 +66,12 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
   const is2P = playerMode === 2;
   const [p1Detected, setP1Detected] = useState(false);
   const [p2Detected, setP2Detected] = useState(false);
+  const [p1Stance, setP1Stance] = useState<Stance>('standing');
+  const [p2Stance, setP2Stance] = useState<Stance>('standing');
+  const [p1ZoneStatus, setP1ZoneStatus] = useState<ZoneStatus | undefined>(undefined);
+  const [p2ZoneStatus, setP2ZoneStatus] = useState<ZoneStatus | undefined>(undefined);
+  const [p1ZoneMessage, setP1ZoneMessage] = useState<string | undefined>(undefined);
+  const [p2ZoneMessage, setP2ZoneMessage] = useState<string | undefined>(undefined);
   const [handSynced, setHandSynced] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
   const [done, setDone] = useState(false);
@@ -77,15 +92,33 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
       const p2Pose = is2P ? poseEngine.getPlayerPose(1) : null;
 
       setP1Detected(p1Pose.detected);
+      setP1Stance(p1Pose.stance);
+      setP1ZoneStatus(p1Pose.zoneStatus);
+      setP1ZoneMessage(p1Pose.zoneMessage);
+
       setP2Detected(Boolean(p2Pose?.detected));
+      setP2Stance(p2Pose?.stance ?? 'standing');
+      setP2ZoneStatus(p2Pose?.zoneStatus);
+      setP2ZoneMessage(p2Pose?.zoneMessage);
+
       if (!p1Pose.demoMode && p1Pose.cursorSynced) {
         setHandSynced(true);
       }
 
       if (done) return;
 
-      const p1Ready = p1Pose.detected && p1Pose.stance === 'standing';
-      const p2Ready = !is2P || Boolean(p2Pose?.detected && p2Pose?.stance === 'standing');
+      // Pre-start play-area check: both players must be detected, standing, and inside their safe zone
+      const p1Ready =
+        p1Pose.detected &&
+        p1Pose.stance === 'standing' &&
+        isZoneSafe(p1Pose.zoneStatus);
+      const p2Ready =
+        !is2P ||
+        Boolean(
+          p2Pose?.detected &&
+            p2Pose?.stance === 'standing' &&
+            isZoneSafe(p2Pose?.zoneStatus)
+        );
 
       if (p1Ready && p2Ready) {
         stableMs += dt;
@@ -116,13 +149,85 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     onComplete();
   };
 
+  const p1ZoneOk = isZoneSafe(p1ZoneStatus);
+  const p2ZoneOk = isZoneSafe(p2ZoneStatus);
+  const p1Bad = p1Detected && isZoneViolation(p1ZoneStatus);
+  const p2Bad = is2P && p2Detected && isZoneViolation(p2ZoneStatus);
+  const anyZoneIssue = p1Bad || p2Bad;
+  const anyCenterIntrusion =
+    (p1Detected && p1ZoneStatus === 'too-center') ||
+    (is2P && p2Detected && p2ZoneStatus === 'too-center');
+
+  const p1Ready = p1Detected && p1Stance === 'standing' && p1ZoneOk;
+  const p2Ready = !is2P || (p2Detected && p2Stance === 'standing' && p2ZoneOk);
+  const allReady = p1Ready && p2Ready;
   const allDetected = is2P ? p1Detected && p2Detected : p1Detected;
 
+  const coachingBanner = (() => {
+    if (done) {
+      return is2P ? 'Beide perfekt erkannt!' : 'Perfekt erkannt!';
+    }
+    if (anyZoneIssue) {
+      const msgs: string[] = [];
+      if (p1Bad) {
+        msgs.push(
+          p1ZoneMessage ||
+            (p1ZoneStatus === 'too-center'
+              ? 'Spieler 1 etwas nach links'
+              : 'Spieler 1 etwas weiter ins Bild')
+        );
+      }
+      if (p2Bad) {
+        msgs.push(
+          p2ZoneMessage ||
+            (p2ZoneStatus === 'too-center'
+              ? 'Spieler 2 etwas nach rechts'
+              : 'Spieler 2 etwas weiter ins Bild')
+        );
+      }
+      return msgs.join(' • ');
+    }
+    if (is2P) {
+      if (!p1Detected && !p2Detected) {
+        return 'Beide Spieler links & rechts ins Bild stellen';
+      }
+      if (!p1Detected) return 'Spieler 1 bitte in die linke Zone stellen';
+      if (!p2Detected) return 'Spieler 2 bitte in die rechte Zone stellen';
+      if (p1Stance !== 'standing' || p2Stance !== 'standing') {
+        return 'Beide bitte aufrecht hinstellen';
+      }
+      return 'Beide im Bild – ruhig stehen, wir messen ein!';
+    }
+    if (!p1Detected) return 'Stell dich mittig ins Kamerabild';
+    if (p1Stance !== 'standing') return 'Bitte aufrecht hinstellen';
+    return 'Super im Bild – ruhig stehen, wir messen ein!';
+  })();
+
+  const p1BoxBadge = p1Bad
+    ? p1ZoneStatus === 'too-center'
+      ? '← Nach links'
+      : '→ Weiter rein'
+    : p1Ready
+      ? 'Bereit ✓'
+      : p1Detected
+        ? 'Aufrecht stehen'
+        : 'Warte...';
+
+  const p2BoxBadge = p2Bad
+    ? p2ZoneStatus === 'too-center'
+      ? 'Nach rechts →'
+      : 'Weiter rein ←'
+    : p2Ready
+      ? 'Bereit ✓'
+      : p2Detected
+        ? 'Aufrecht stehen'
+        : 'Warte...';
+
   return (
-    <div className="relative z-10 w-full h-[100dvh] flex flex-col items-center justify-center p-2.5 sm:p-5 lg:p-6 overflow-hidden bg-transparent">
-      <div className="max-w-3xl w-full max-h-full flex flex-col justify-center gap-2 sm:gap-3.5 min-h-0">
+    <div className="relative z-10 w-full h-[100dvh] flex flex-col items-center justify-center p-2 sm:p-4 lg:p-5 overflow-hidden bg-transparent">
+      <div className="max-w-3xl w-full max-h-full flex flex-col justify-center gap-1.5 sm:gap-3 min-h-0">
         {/* Carved Wooden Sign Header */}
-        <div className="adv-wood-panel shrink-0 rounded-2xl lg:rounded-3xl px-4 sm:px-6 py-2 sm:py-3 text-center">
+        <div className="adv-wood-panel shrink-0 rounded-2xl lg:rounded-3xl px-3.5 sm:px-6 py-1.5 sm:py-2.5 text-center">
           <div className="inline-flex items-center gap-1.5 text-[#ffe36e] font-extrabold text-[10px] sm:text-xs uppercase tracking-widest">
             {is2P ? (
               <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -131,28 +236,30 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
             )}
             <span>
               {is2P
-                ? '2-Spieler Expeditions-Check • 2 Sekunden'
+                ? '2-Spieler Play-Area Check • 2 Sekunden'
                 : 'Expeditions-Check • 2 Sekunden'}
             </span>
           </div>
           <h2
-            className="adv-title-emboss-sm text-[#fff8e6] leading-tight mt-0.5"
-            style={{ fontSize: 'clamp(1.15rem, 4.2vh, 2.25rem)' }}
+            className="adv-title-emboss-sm text-[#fff8e6] leading-tight mt-0.5 truncate"
+            style={{ fontSize: 'clamp(1.05rem, 3.9vh, 2.15rem)' }}
           >
             {done
               ? is2P
                 ? 'Beide perfekt erkannt!'
                 : 'Perfekt erkannt!'
-              : allDetected
-                ? 'Kurz gerade stehen bleiben...'
-                : is2P
-                  ? 'Stellt euch nebeneinander ins Bild'
-                  : 'Stell dich ins Kamerabild'}
+              : anyZoneIssue
+                ? 'Play-Area kurz korrigieren!'
+                : allReady
+                  ? 'Ruhig stehen bleiben...'
+                  : is2P
+                    ? 'Stellt euch nebeneinander ins Bild'
+                    : 'Stell dich ins Kamerabild'}
           </h2>
         </div>
 
         {/* Warm Scrapbook Parchment Calibration Card — switches to 2-column horizontal row on short landscape (<=520px height) */}
-        <div className="relative adv-parchment-card adv-map-lines adv-stitched flex-1 min-h-0 rounded-2xl lg:rounded-3xl p-3 sm:p-5 lg:p-6 flex flex-col [@media(max-height:520px)]:flex-row items-center justify-center gap-3 sm:gap-5 text-center [@media(max-height:520px)]:text-left">
+        <div className="relative adv-parchment-card adv-map-lines adv-stitched flex-1 min-h-0 rounded-2xl lg:rounded-3xl p-2.5 sm:p-4 lg:p-5 flex flex-col [@media(max-height:520px)]:flex-row items-center justify-center gap-2.5 sm:gap-4 text-center [@media(max-height:520px)]:text-left">
           <span
             aria-hidden="true"
             className="adv-tape adv-tape-emerald -top-2.5 left-12 -rotate-2"
@@ -169,79 +276,119 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
                 <CameraPiP
                   visible
                   size="lg"
-                  className="!w-[240px] sm:!w-[340px] lg:!w-[460px] [@media(max-height:520px)]:!w-[250px]"
+                  playerMode={playerMode}
+                  className="!w-[240px] sm:!w-[340px] lg:!w-[460px] [@media(max-height:520px)]:!w-[255px]"
                 />
 
-                {/* Silhouette Zone Guides */}
+                {/* Silhouette Zone Guides aligned with 0.02..0.47 / 0.47..0.53 / 0.53..0.98 */}
                 {is2P ? (
-                  <div className="pointer-events-none absolute inset-1.5 z-20 grid grid-cols-2 gap-1.5">
-                    {/* P1 Left Zone */}
+                  <div className="pointer-events-none absolute inset-0 z-20">
+                    {/* P1 Left Zone (0.02..0.47) */}
                     <div
-                      className={`rounded-xl border-2 border-dashed flex flex-col items-center justify-between py-1.5 px-1 transition-colors ${
-                        p1Detected
-                          ? 'border-lime-400 bg-lime-500/10'
-                          : 'border-lime-300/60 bg-black/15'
+                      className={`absolute left-[2%] w-[45%] top-[8%] bottom-[9%] rounded-xl border-2 border-dashed flex flex-col items-center justify-between py-1 px-1 transition-colors ${
+                        p1Bad
+                          ? 'border-rose-400 bg-rose-500/15 animate-pulse'
+                          : p1Ready
+                            ? 'border-cyan-300 bg-cyan-400/10'
+                            : 'border-lime-300/60 bg-black/10'
                       }`}
                     >
                       <span
-                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wide ${
-                          p1Detected
-                            ? 'bg-lime-400 text-[#102408]'
-                            : 'bg-black/65 text-lime-200'
+                        className={`px-1.5 py-0.5 rounded-full text-[8px] sm:text-[10px] font-black uppercase tracking-wide ${
+                          p1Bad
+                            ? 'bg-rose-600 text-white'
+                            : p1Ready
+                              ? 'bg-cyan-400 text-[#083344]'
+                              : 'bg-black/65 text-lime-200'
                         }`}
                       >
                         Spieler 1 Links
                       </span>
                       <PlayerSilhouetteSvg
-                        active={p1Detected}
-                        color={p1Detected ? '#a3e635' : '#d9f99d'}
+                        active={p1Ready}
+                        color={p1Bad ? '#fda4af' : p1Ready ? '#22d3ee' : '#bef264'}
                       />
-                      <span className="text-[9px] font-extrabold text-white drop-shadow">
-                        {p1Detected ? 'Bereit ✓' : 'Warte...'}
+                      <span
+                        className={`text-[8px] sm:text-[9px] font-extrabold drop-shadow px-1.5 py-0.5 rounded-full ${
+                          p1Bad
+                            ? 'bg-rose-700/90 text-yellow-200'
+                            : p1Ready
+                              ? 'bg-emerald-700/80 text-white'
+                              : 'bg-black/55 text-white'
+                        }`}
+                      >
+                        {p1BoxBadge}
                       </span>
                     </div>
 
-                    {/* P2 Right Zone */}
+                    {/* 6% Center Safety Buffer Highlight (0.47..0.53) */}
                     <div
-                      className={`rounded-xl border-2 border-dashed flex flex-col items-center justify-between py-1.5 px-1 transition-colors ${
-                        p2Detected
-                          ? 'border-orange-400 bg-orange-500/10'
-                          : 'border-orange-300/60 bg-black/15'
+                      className={`absolute left-[47%] w-[6%] top-[7%] bottom-[8%] border-x border-dashed transition-colors ${
+                        anyCenterIntrusion
+                          ? 'border-yellow-300 bg-red-500/35 animate-pulse'
+                          : 'border-amber-300/55 bg-red-500/10'
+                      }`}
+                    />
+
+                    {/* P2 Right Zone (0.53..0.98) */}
+                    <div
+                      className={`absolute left-[53%] w-[45%] top-[8%] bottom-[9%] rounded-xl border-2 border-dashed flex flex-col items-center justify-between py-1 px-1 transition-colors ${
+                        p2Bad
+                          ? 'border-rose-400 bg-rose-500/15 animate-pulse'
+                          : p2Ready
+                            ? 'border-orange-400 bg-orange-500/10'
+                            : 'border-orange-300/60 bg-black/10'
                       }`}
                     >
                       <span
-                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wide ${
-                          p2Detected
-                            ? 'bg-orange-400 text-[#2b1002]'
-                            : 'bg-black/65 text-orange-200'
+                        className={`px-1.5 py-0.5 rounded-full text-[8px] sm:text-[10px] font-black uppercase tracking-wide ${
+                          p2Bad
+                            ? 'bg-rose-600 text-white'
+                            : p2Ready
+                              ? 'bg-orange-400 text-[#2b1002]'
+                              : 'bg-black/65 text-orange-200'
                         }`}
                       >
                         Spieler 2 Rechts
                       </span>
                       <PlayerSilhouetteSvg
-                        active={p2Detected}
-                        color={p2Detected ? '#fb923c' : '#fed7aa'}
+                        active={p2Ready}
+                        color={p2Bad ? '#fda4af' : p2Ready ? '#fb923c' : '#fed7aa'}
                       />
-                      <span className="text-[9px] font-extrabold text-white drop-shadow">
-                        {p2Detected ? 'Bereit ✓' : 'Warte...'}
+                      <span
+                        className={`text-[8px] sm:text-[9px] font-extrabold drop-shadow px-1.5 py-0.5 rounded-full ${
+                          p2Bad
+                            ? 'bg-rose-700/90 text-yellow-200'
+                            : p2Ready
+                              ? 'bg-emerald-700/80 text-white'
+                              : 'bg-black/55 text-white'
+                        }`}
+                      >
+                        {p2BoxBadge}
                       </span>
                     </div>
                   </div>
                 ) : (
-                  <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center">
+                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                     <div
-                      className={`w-[58%] h-[88%] rounded-2xl border-2 border-dashed flex flex-col items-center justify-between py-1.5 transition-colors ${
-                        p1Detected
-                          ? 'border-emerald-400/85 bg-emerald-500/5'
-                          : 'border-amber-200/55 bg-black/10'
+                      className={`w-[58%] h-[82%] rounded-2xl border-2 border-dashed flex flex-col items-center justify-between py-1.5 transition-colors ${
+                        p1Bad
+                          ? 'border-rose-400 bg-rose-500/15 animate-pulse'
+                          : p1Ready
+                            ? 'border-emerald-400/85 bg-emerald-500/5'
+                            : 'border-amber-200/55 bg-black/10'
                       }`}
                     >
                       <span className="px-2 py-0.5 rounded-full bg-black/55 text-[9px] sm:text-[10px] font-extrabold text-amber-100 uppercase tracking-wider">
-                        {p1Detected ? 'Abenteurer erkannt' : 'Mitte'}
+                        {p1Bad
+                          ? 'Bitte mittig stellen'
+                          : p1Ready
+                            ? 'Abenteurer erkannt'
+                            : 'Mitte'}
                       </span>
                       <PlayerSilhouetteSvg
-                        active={p1Detected}
-                        color={p1Detected ? '#4ade80' : '#fde68a'}
+                        active={p1Ready}
+                        color={p1Bad ? '#fda4af' : p1Ready ? '#4ade80' : '#fde68a'}
                       />
                       <span className="h-2" />
                     </div>
@@ -259,11 +406,40 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
             )}
           </div>
 
-          {/* Right / Bottom column: Guidance + Progress Bar + Actions */}
-          <div className="relative z-10 flex-1 min-w-0 flex flex-col items-center [@media(max-height:520px)]:items-start justify-center gap-2.5 sm:gap-4 w-full max-w-lg">
-            <div className="flex items-center gap-2 flex-wrap justify-center [@media(max-height:520px)]:justify-start">
+          {/* Right / Bottom column: Coaching Banner + Guidance + Progress Bar + Actions */}
+          <div className="relative z-10 flex-1 min-w-0 flex flex-col items-center [@media(max-height:520px)]:items-start justify-center gap-2 sm:gap-3 w-full max-w-lg">
+            {/* Real-time German Play-Area Coaching Banner */}
+            <div
+              role="status"
+              aria-live="polite"
+              className={`w-full rounded-xl border-2 px-3 py-1.5 sm:py-2 flex items-center justify-center [@media(max-height:520px)]:justify-start gap-2 shadow-md transition-colors ${
+                done || allReady
+                  ? 'bg-emerald-600 border-emerald-900 text-white'
+                  : anyZoneIssue
+                    ? 'bg-rose-600 border-rose-950 text-white animate-pulse'
+                    : 'bg-[#522b11] border-[#3a1c08] text-[#ffe36e]'
+              }`}
+            >
+              {anyZoneIssue ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-yellow-200" />
+              ) : (
+                <CheckCircle2
+                  className={`w-4 h-4 shrink-0 ${
+                    done || allReady ? 'text-lime-200' : 'text-[#ffe36e]/75'
+                  }`}
+                />
+              )}
+              <span
+                className="font-black leading-tight"
+                style={{ fontSize: 'clamp(0.75rem, 2.1vh, 0.98rem)' }}
+              >
+                {coachingBanner}
+              </span>
+            </div>
+
+            <div className="adv-short-hide flex items-center gap-2 flex-wrap justify-center [@media(max-height:520px)]:justify-start">
               <span className="adv-stamp adv-stamp-sky">
-                {is2P ? '2P KAMERA-CHECK' : 'KAMERA-CHECK'}
+                {is2P ? '2P PLAY-AREA' : 'KAMERA-CHECK'}
               </span>
               {handSynced && !poseEngine.isDemoMode() && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] sm:text-xs font-black tracking-wide shadow">
@@ -273,39 +449,47 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
               )}
               <p
                 className="text-[#3b200c] font-bold leading-snug"
-                style={{ fontSize: 'clamp(0.74rem, 2vh, 0.98rem)' }}
+                style={{ fontSize: 'clamp(0.72rem, 1.9vh, 0.92rem)' }}
               >
                 {is2P
-                  ? 'Spieler 1 steht links, Spieler 2 rechts — rechte Hand kurz heben für Menü-Steuerung.'
-                  : 'Kopf & Beine sichtbar halten — rechte Hand kurz nach vorn heben synchronisiert den Menü-Cursor.'}
+                  ? 'Spieler 1 links, Spieler 2 rechts — rote Mittellinie nicht übertreten!'
+                  : 'Kopf & Beine sichtbar halten — rechte Hand heben steuert das Menü.'}
               </p>
             </div>
 
             {/* Chunky Wooden Progress Bar */}
             <div className="w-full space-y-1">
-              <div className="h-4 sm:h-5 w-full rounded-full bg-[#522b11] overflow-hidden border-2 sm:border-[3px] border-[#3a1c08] p-0.5 shadow-inner">
+              <div className="h-3.5 sm:h-5 w-full rounded-full bg-[#522b11] overflow-hidden border-2 sm:border-[3px] border-[#3a1c08] p-0.5 shadow-inner">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#ffc82c] via-[#43db74] to-[#22b155] transition-all duration-100"
+                  className={`h-full rounded-full transition-all duration-100 ${
+                    anyZoneIssue
+                      ? 'bg-gradient-to-r from-rose-500 to-amber-400'
+                      : 'bg-gradient-to-r from-[#ffc82c] via-[#43db74] to-[#22b155]'
+                  }`}
                   style={{ width: `${Math.round(holdProgress * 100)}%` }}
                 />
               </div>
-              <div className="text-[11px] sm:text-xs font-extrabold text-[#6f4627]">
+              <div className="text-[10px] sm:text-xs font-extrabold text-[#6f4627]">
                 {done
                   ? 'Weiter zum Expedition Basecamp...'
-                  : allDetected
-                    ? `Haltung wird gespeichert (${Math.round(holdProgress * 100)}%)`
-                    : is2P
-                      ? `P1 Links: ${p1Detected ? 'Erkannt' : 'Warte'} • P2 Rechts: ${p2Detected ? 'Erkannt' : 'Warte'}`
-                      : 'Warte auf Abenteurer im Bild...'}
+                  : anyZoneIssue
+                    ? 'Countdown pausiert — bitte kurz in die eigene Zone treten'
+                    : allReady
+                      ? `Haltung wird gespeichert (${Math.round(holdProgress * 100)}%)`
+                      : allDetected
+                        ? 'Kurz aufrecht stehen bleiben...'
+                        : is2P
+                          ? `P1 Links: ${p1Ready ? 'Bereit' : p1Detected ? 'Zone/Stand' : 'Warte'} • P2 Rechts: ${p2Ready ? 'Bereit' : p2Detected ? 'Zone/Stand' : 'Warte'}`
+                          : 'Warte auf Abenteurer im Bild...'}
               </div>
             </div>
 
             {/* Physical Arcade Actions */}
-            <div className="flex flex-wrap items-center justify-center [@media(max-height:520px)]:justify-start gap-2 sm:gap-3">
+            <div className="flex flex-wrap items-center justify-center [@media(max-height:520px)]:justify-start gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={onBack}
-                className="adv-btn adv-btn-wood px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm"
+                className="adv-btn adv-btn-wood px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Zurück</span>
@@ -315,7 +499,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => void poseEngine.switchCamera()}
-                  className="adv-btn adv-btn-parchment px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm"
+                  className="adv-btn adv-btn-parchment px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm"
                 >
                   <RefreshCw className="w-4 h-4 text-[#7a441f]" />
                   <span>Kamera</span>
@@ -325,7 +509,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
               <button
                 type="button"
                 onClick={handleManualCalibrate}
-                className="adv-btn adv-btn-emerald px-4 sm:px-6 py-1.5 sm:py-2 text-xs sm:text-base"
+                className="adv-btn adv-btn-emerald px-3.5 sm:px-5 py-1.5 sm:py-2 text-xs sm:text-sm"
               >
                 <span>JETZT ÜBERNEHMEN</span>
                 <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />

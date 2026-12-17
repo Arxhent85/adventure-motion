@@ -1732,7 +1732,7 @@ export class RiverRushScene implements MiniGameScene {
         this.p2JumpAt = -999;
         this.raftAirborne = true;
         this.raftAirTime = 0;
-        this.raftVy = Math.max(this.raftVy, 10.6);
+        this.raftVy = Math.max(this.raftVy, 12.2);
         this.boostTimer = Math.max(this.boostTimer, 1.4);
         this.score += 150;
         soundEngine.playJump();
@@ -1742,22 +1742,22 @@ export class RiverRushScene implements MiniGameScene {
         this.emitSplashFountain(this.raftLaneX, 0.15, 0.25, 0.95);
         this.emitSparkBurst(this.raftLaneX, 1.2, 0, '#bef264', 18, 1.2);
       } else if ((p1Edge || p2Edge) && !this.raftAirborne) {
-        // Single-player jump in 2P Coop: weak one-sided mini-hop (upgrades if partner joins within 350ms!)
+        // Single-player jump in 2P Coop: crisp mini-hop (upgrades to 12.2 if partner joins within 350ms!)
         this.raftAirborne = true;
         this.raftAirTime = 0;
-        this.raftVy = 4.8;
+        this.raftVy = 7.8;
         this.raftRoll += p1Edge ? 0.16 : -0.16;
         soundEngine.playJump();
-        soundEngine.playSplash(0.32);
-        this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.4);
+        soundEngine.playSplash(0.38);
+        this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.5);
       }
     } else if (p1Edge && !this.raftAirborne) {
       this.raftAirborne = true;
       this.raftAirTime = 0;
-      this.raftVy = 7.4;
+      this.raftVy = 9.8; // Peak ~2.34m with gravity 20.5 — clears rocks & driftwood cleanly!
       soundEngine.playJump();
-      soundEngine.playSplash(0.45);
-      this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.55);
+      soundEngine.playSplash(0.5);
+      this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.65);
     }
 
     // Waterfall approach detection & abyss camera pitch

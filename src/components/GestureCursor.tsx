@@ -8,7 +8,8 @@ interface GestureCursorProps {
   dwellMs?: number;
 }
 
-const EXIT_HYSTERESIS_PX = 16;
+const EXIT_HYSTERESIS_PX = 24;
+const FLICKER_GRACE_FRAMES = 2;
 
 /**
  * Kinect-Adventures-inspired right-hand-only golden sun/compass cursor (~0.8s hover fill)
@@ -26,6 +27,7 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
   const hoveredElRef = useRef<HTMLElement | null>(null);
   const hoverStartRef = useRef<number>(0);
   const lastTriggerRef = useRef<number>(0);
+  const missFramesRef = useRef<number>(0);
   const prevSyncedRef = useRef<boolean>(false);
   const syncedToastTimerRef = useRef<number | null>(null);
 
@@ -73,7 +75,7 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
       const el = document.elementFromPoint(px, py) as HTMLElement | null;
       let target = el?.closest('[data-gesture-target="true"]') as HTMLElement | null;
 
-      // Sticky hover hysteresis: keep current hovered button locked until cursor exits by > 16px
+      // Sticky hover hysteresis: keep current hovered button locked until cursor exits by > 24px
       if (!target && hoveredElRef.current && hoveredElRef.current.isConnected) {
         const rect = hoveredElRef.current.getBoundingClientRect();
         const insideBuffer =
@@ -83,12 +85,18 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
           py <= rect.bottom + EXIT_HYSTERESIS_PX;
         if (insideBuffer && !hoveredElRef.current.hasAttribute('disabled')) {
           target = hoveredElRef.current;
+          missFramesRef.current = 0;
+        } else if (missFramesRef.current < FLICKER_GRACE_FRAMES) {
+          // 1-2 frame flicker retention so brief tracking jitter never resets dwell progress
+          missFramesRef.current += 1;
+          target = hoveredElRef.current;
         }
       }
 
       const now = performance.now();
 
       if (target && !target.hasAttribute('disabled')) {
+        missFramesRef.current = 0;
         if (hoveredElRef.current !== target) {
           hoveredElRef.current?.removeAttribute('data-gesture-hover');
           hoveredElRef.current = target;
@@ -97,12 +105,12 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
           soundEngine.playHoverTick();
         }
 
-        // Gentle button magnetism: softly damp cursor toward button center while dwelling
+        // Gentle magnetic attraction: softly damp cursor toward button center while dwelling
         const rect = target.getBoundingClientRect();
         const cx = (rect.left + rect.width * 0.5) / Math.max(1, window.innerWidth);
         const cy = (rect.top + rect.height * 0.5) / Math.max(1, window.innerHeight);
-        const magX = x + (cx - x) * 0.28;
-        const magY = y + (cy - y) * 0.28;
+        const magX = x + (cx - x) * 0.35;
+        const magY = y + (cy - y) * 0.35;
         setPos({ x: magX, y: magY, active: true });
         setHovering(true);
 
@@ -120,6 +128,7 @@ export const GestureCursor: React.FC<GestureCursorProps> = ({
           }
         }
       } else {
+        missFramesRef.current = 0;
         setPos({ x, y, active: true });
         if (hoveredElRef.current) {
           hoveredElRef.current.removeAttribute('data-gesture-hover');

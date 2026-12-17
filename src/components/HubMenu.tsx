@@ -347,9 +347,11 @@ export const HubMenu: React.FC<HubMenuProps> = ({
                     : selectedAvatar.name}
                 </span>
               </div>
-              <div className="text-[10px] sm:text-xs font-bold text-[#f5e6c4] truncate mt-0.5">
+              <div className="text-[10px] sm:text-xs font-bold text-[#f5e6c4] leading-tight mt-0.5">
                 {!poseEngine.isDemoMode()
-                  ? 'Rechte Hand heben zum Steuern'
+                  ? playerMode === 2
+                    ? 'P1 (Links) steuert Menü mit rechter Hand'
+                    : 'Rechte Hand heben zum Steuern'
                   : playerMode === 2
                     ? '2-Spieler-Team bereit!'
                     : selectedAvatar.tagline}

@@ -45,6 +45,8 @@ export type Stance = 'standing' | 'ducking' | 'jumping';
 
 export type SwimState = 'sinking' | 'swimming' | 'hovering' | 'diving';
 
+export type ZoneStatus = 'ok' | 'too-center' | 'too-edge' | 'missing';
+
 export type CameraFacing = 'user' | 'environment';
 
 export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold' | 'platinum';
@@ -72,6 +74,11 @@ export interface CalibrationProfile {
   torsoHeight: number;
   centerX: number;
   calibratedAt: number;
+  /** Play-area horizontal zone boundaries (0..1 mirrored camera space) */
+  zoneMinX?: number;
+  zoneMaxX?: number;
+  /** True once player's play-area bounds are verified inside their zone */
+  ready?: boolean;
 }
 
 export interface PoseState {
@@ -119,6 +126,10 @@ export interface PoseState {
   swimLiftY?: number;
   /** Current Zero-G swimming state */
   swimState?: SwimState;
+  /** Real-time 1P/2P play-area boundary status for CalibrationScreen & CameraPiP */
+  zoneStatus?: ZoneStatus;
+  /** Localized German guidance message when player drifts near center buffer or frame edge */
+  zoneMessage?: string;
   trackingFps: number;
 }
 
