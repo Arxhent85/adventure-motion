@@ -177,6 +177,64 @@ function drawTwoPlayerZones(
     ctx.restore();
   }
 
+  // Centered 2P target-center lines & "Mitte P1" (26%) / "Mitte P2" (74%) markers
+  const targets: { x: number; label: string; color: string; bg: string; border: string }[] = [
+    {
+      x: w * 0.26,
+      label: 'Mitte P1',
+      color: 'rgba(34, 211, 238, 0.55)',
+      bg: 'rgba(8, 51, 68, 0.84)',
+      border: 'rgba(34, 211, 238, 0.78)',
+    },
+    {
+      x: w * 0.74,
+      label: 'Mitte P2',
+      color: 'rgba(251, 146, 60, 0.55)',
+      bg: 'rgba(67, 20, 7, 0.84)',
+      border: 'rgba(251, 146, 60, 0.78)',
+    },
+  ];
+  ctx.save();
+  for (const t of targets) {
+    // Subtle vertical center-target line
+    ctx.strokeStyle = t.color;
+    ctx.lineWidth = isLg ? 1.8 : 1.2;
+    ctx.setLineDash(isLg ? [5, 6] : [4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(t.x, isLg ? 25 : 17);
+    ctx.lineTo(t.x, h - (isLg ? 32 : 28));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Top & bottom center-target ticks
+    ctx.strokeStyle = t.border;
+    ctx.lineWidth = isLg ? 2 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(t.x - (isLg ? 6 : 4), h - (isLg ? 32 : 28));
+    ctx.lineTo(t.x + (isLg ? 6 : 4), h - (isLg ? 32 : 28));
+    ctx.stroke();
+
+    // Compact "Mitte P1" / "Mitte P2" chip at top of each zone
+    const tagW = isLg ? 58 : 44;
+    const tagH = isLg ? 16 : 12;
+    const tagX = t.x - tagW * 0.5;
+    const tagY = isLg ? 5 : 3;
+    ctx.fillStyle = t.bg;
+    ctx.beginPath();
+    ctx.roundRect(tagX, tagY, tagW, tagH, 5);
+    ctx.fill();
+    ctx.strokeStyle = t.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${isLg ? 9.5 : 7}px Nunito, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(t.label, t.x, tagY + (isLg ? 11.2 : 8.5));
+  }
+  ctx.textAlign = 'left';
+  ctx.restore();
+
   // 6% Center Safety Buffer Strip (0.47..0.53)
   const bufX = w * 0.47;
   const bufW = w * 0.06;

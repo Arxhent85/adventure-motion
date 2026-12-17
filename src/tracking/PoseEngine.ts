@@ -61,13 +61,17 @@ export interface PoseZoneMemory {
 }
 
 /**
- * Pure hard half-screen zone partition for 1P/2P identity lock.
- * In 2P mode:
- *  - cx < 0.50 can ONLY be assigned to slot 0 (P1 Left)
- *  - cx >= 0.50 can ONLY be assigned to slot 1 (P2 Right)
- * ZERO cross-slot fallback across x = 0.50 so avatars can NEVER swap.
+ * Pure pair-aware 2P / 1P tracker:
+ * - In 2P mode with >= 2 candidates: picks the two strongest candidates and sorts by X ascending
+ *   so left is ALWAYS P1 (slot 0) and right is ALWAYS P2 (slot 1) — even when both stand close
+ *   together or hold hands on one side of x = 0.50! Only falls back to centroid memory if nearly
+ *   overlapping (< 0.04 X apart).
+ * - In 2P mode with 1 candidate: hard half-screen partition (cx < 0.50 -> slot 0, cx >= 0.50 -> slot 1)
+ *   so a missing partner NEVER hijacks the active player's slot.
  */
-export function assignCandidatesByZone<T extends { cx: number; cy: number }>(
+export function assignCandidatesByZone<
+  T extends { cx: number; cy: number; score?: number },
+>(
   candidates: T[],
   playerMode: PlayerMode,
   memories: [PoseZoneMemory, PoseZoneMemory],
@@ -106,34 +110,52 @@ export function assignCandidatesByZone<T extends { cx: number; cy: number }>(
     return out;
   }
 
-  // Hard 2P split at x = 0.50 — zero cross-slot fallback
-  const leftHalf = candidates.filter((c) => c.cx < ZONE_BOUNDS.CENTER_SPLIT_X);
-  const rightHalf = candidates.filter((c) => c.cx >= ZONE_BOUNDS.CENTER_SPLIT_X);
+  // 2P mode with >= 2 people detected: left person is ALWAYS P1, right person is ALWAYS P2
+  if (candidates.length >= 2) {
+    const topTwo =
+      candidates.length > 2
+        ? [...candidates]
+            .sort((a, b) => (b.score ?? 1) - (a.score ?? 1))
+            .slice(0, 2)
+        : [...candidates];
+    topTwo.sort((a, b) => a.cx - b.cx);
+    const leftCand = topTwo[0];
+    const rightCand = topTwo[1];
 
-  if (leftHalf.length > 0) {
-    let bestLeft = leftHalf[0];
-    let bestScore = Infinity;
-    for (const cand of leftHalf) {
-      const score = distToMem(cand, memories[0], ZONE_BOUNDS.P1_IDEAL_X);
-      if (score < bestScore) {
-        bestScore = score;
-        bestLeft = cand;
+    if (Math.abs(rightCand.cx - leftCand.cx) < 0.04) {
+      const s0Active =
+        memories[0].lastCentroidX !== null &&
+        now - memories[0].lastSeenMs <= graceMs;
+      const s1Active =
+        memories[1].lastCentroidX !== null &&
+        now - memories[1].lastSeenMs <= graceMs;
+      if (s0Active || s1Active) {
+        const directCost =
+          distToMem(leftCand, memories[0], ZONE_BOUNDS.P1_IDEAL_X) +
+          distToMem(rightCand, memories[1], ZONE_BOUNDS.P2_IDEAL_X);
+        const swappedCost =
+          distToMem(rightCand, memories[0], ZONE_BOUNDS.P1_IDEAL_X) +
+          distToMem(leftCand, memories[1], ZONE_BOUNDS.P2_IDEAL_X) +
+          0.02;
+        if (swappedCost < directCost) {
+          out[0] = rightCand;
+          out[1] = leftCand;
+          return out;
+        }
       }
     }
-    out[0] = bestLeft;
+
+    out[0] = leftCand;
+    out[1] = rightCand;
+    return out;
   }
 
-  if (rightHalf.length > 0) {
-    let bestRight = rightHalf[0];
-    let bestScore = Infinity;
-    for (const cand of rightHalf) {
-      const score = distToMem(cand, memories[1], ZONE_BOUNDS.P2_IDEAL_X);
-      if (score < bestScore) {
-        bestScore = score;
-        bestRight = cand;
-      }
-    }
-    out[1] = bestRight;
+  // 2P mode with 1 person detected: strict half-screen partition at x = 0.50
+  const solo = candidates[0];
+  if (solo.cx < ZONE_BOUNDS.CENTER_SPLIT_X) {
+    out[0] = solo;
+  } else {
+    out[1] = solo;
   }
 
   return out;
@@ -403,6 +425,7 @@ interface PlayerSlotTracker {
   handsJumpCooldownUntil: number;
   handsJumpActiveUntil: number;
   prevHipY: number | null;
+  prevShoulderY: number | null;
   prevPoseTimeMs: number;
   jumpConfirmFrames: number;
   wasJumpingStance: boolean;
@@ -435,8 +458,8 @@ function createSlotTracker(slot: PlayerSlot): PlayerSlotTracker {
     leanFilter: new OneEuroFilter(2.2, 0.14),
     cursorXFilter: new OneEuroFilter(1.4, 0.22),
     cursorYFilter: new OneEuroFilter(1.4, 0.22),
-    hipYFilter: new OneEuroFilter(2.5, 0.15),
-    shoulderYFilter: new OneEuroFilter(2.5, 0.15),
+    hipYFilter: new OneEuroFilter(3.4, 0.75),
+    shoulderYFilter: new OneEuroFilter(3.4, 0.75),
     depthZFilter: new OneEuroFilter(1.6, 0.14),
     flapFilter: new OneEuroFilter(4.0, 0.25),
     swimLiftFilter: new OneEuroFilter(3.8, 0.22),
@@ -455,6 +478,7 @@ function createSlotTracker(slot: PlayerSlot): PlayerSlotTracker {
     handsJumpCooldownUntil: 0,
     handsJumpActiveUntil: 0,
     prevHipY: null,
+    prevShoulderY: null,
     prevPoseTimeMs: 0,
     jumpConfirmFrames: 0,
     wasJumpingStance: false,
@@ -481,6 +505,7 @@ interface PoseCandidate {
   landmarks: LandmarkPoint[];
   cx: number;
   cy: number;
+  score: number;
 }
 
 export class PoseEngine {
@@ -760,6 +785,7 @@ export class PoseEngine {
   ): CalibrationProfile {
     const is2P = this.playerMode === 2;
     return {
+      standingNoseY: 0.2,
       standingShoulderY: 0.32,
       standingHipY: 0.55,
       standingAnkleY: 0.89,
@@ -817,6 +843,7 @@ export class PoseEngine {
     const lm = tracker.state.landmarks;
     if (lm.length < 29) return false;
 
+    const nose = lm[LM.NOSE];
     const lSh = lm[LM.LEFT_SHOULDER];
     const rSh = lm[LM.RIGHT_SHOULDER];
     const lHip = lm[LM.LEFT_HIP];
@@ -832,6 +859,8 @@ export class PoseEngine {
         : Math.min(0.95, hipY + (hipY - shoulderY) * 1.45);
     const centerX = (lHip.x + rHip.x + lSh.x + rSh.x) * 0.25;
     const torsoHeight = Math.max(0.12, hipY - shoulderY);
+    const standingNoseY =
+      nose.visibility >= 0.3 ? nose.y : shoulderY - torsoHeight * 0.45;
     const shoulderWidth = Math.max(0.08, Math.abs(rSh.x - lSh.x));
 
     const is2P = this.playerMode === 2;
@@ -848,6 +877,7 @@ export class PoseEngine {
     const { status } = this.evaluateZone(slot, centerX);
 
     tracker.calibration = {
+      standingNoseY,
       standingShoulderY: shoulderY,
       standingHipY: hipY,
       standingAnkleY: ankleY,
@@ -861,6 +891,96 @@ export class PoseEngine {
     tracker.calibrationShoulderWidth = shoulderWidth;
     tracker.depthZFilter.reset();
     return true;
+  }
+
+  /**
+   * Captures current standing baseline (centerX, nose/shoulder/hip heights) during
+   * game countdown so whichever spot a player stands on in their half maps to leanX = 0.0.
+   */
+  public captureStandingBaseline(slot?: PlayerSlot): boolean {
+    if (slot === undefined) {
+      const p1Ok = this.captureStandingBaseline(0);
+      if (this.playerMode === 2) {
+        const p2Ok = this.captureStandingBaseline(1);
+        return p1Ok || p2Ok;
+      }
+      return p1Ok;
+    }
+
+    const tracker = this.slots[slot];
+    if (this.demoMode) {
+      const defaultCenter =
+        this.playerMode === 2
+          ? slot === 0
+            ? ZONE_BOUNDS.P1_IDEAL_X
+            : ZONE_BOUNDS.P2_IDEAL_X
+          : 0.5;
+      tracker.calibration = this.buildDefaultDemoCalibration(defaultCenter, slot);
+      tracker.calibrationShoulderWidth = 0.16;
+      return true;
+    }
+
+    const lm = tracker.state.landmarks;
+    if (!tracker.state.detected || lm.length < 29) return false;
+    if (tracker.state.stance === 'ducking' || tracker.state.stance === 'jumping') {
+      return false;
+    }
+
+    const nose = lm[LM.NOSE];
+    const lSh = lm[LM.LEFT_SHOULDER];
+    const rSh = lm[LM.RIGHT_SHOULDER];
+    const lHip = lm[LM.LEFT_HIP];
+    const rHip = lm[LM.RIGHT_HIP];
+    const lAnk = lm[LM.LEFT_ANKLE];
+    const rAnk = lm[LM.RIGHT_ANKLE];
+
+    const shoulderY = (lSh.y + rSh.y) * 0.5;
+    const hipY = (lHip.y + rHip.y) * 0.5;
+    const torsoHeight = Math.max(0.12, hipY - shoulderY);
+    const standingNoseY =
+      nose.visibility >= 0.3 ? nose.y : shoulderY - torsoHeight * 0.45;
+    const rawCenterX = (lHip.x + rHip.x + lSh.x + rSh.x) * 0.25;
+    const is2P = this.playerMode === 2;
+    const centerX = is2P
+      ? slot === 0
+        ? clamp(rawCenterX, 0.08, 0.49)
+        : clamp(rawCenterX, 0.5, 0.92)
+      : clamp(rawCenterX, 0.1, 0.9);
+    const ankleY =
+      lAnk.visibility > 0.3 && rAnk.visibility > 0.3
+        ? (lAnk.y + rAnk.y) * 0.5
+        : Math.min(0.95, hipY + torsoHeight * 1.45);
+    const shoulderWidth = Math.max(0.08, Math.abs(rSh.x - lSh.x));
+
+    const zoneMinX = is2P
+      ? slot === 0
+        ? ZONE_BOUNDS.P1_MIN_X
+        : ZONE_BOUNDS.P2_MIN_X
+      : 0.06;
+    const zoneMaxX = is2P
+      ? slot === 0
+        ? ZONE_BOUNDS.P1_MAX_X
+        : ZONE_BOUNDS.P2_MAX_X
+      : 0.94;
+
+    tracker.calibration = {
+      standingNoseY,
+      standingShoulderY: shoulderY,
+      standingHipY: hipY,
+      standingAnkleY: ankleY,
+      torsoHeight,
+      centerX,
+      calibratedAt: Date.now(),
+      zoneMinX,
+      zoneMaxX,
+      ready: true,
+    };
+    tracker.calibrationShoulderWidth = shoulderWidth;
+    return true;
+  }
+
+  public captureStandingCenter(slot?: PlayerSlot): boolean {
+    return this.captureStandingBaseline(slot);
   }
 
   /**
@@ -915,6 +1035,7 @@ export class PoseEngine {
     t.handsJumpCooldownUntil = 0;
     t.handsJumpActiveUntil = 0;
     t.prevHipY = null;
+    t.prevShoulderY = null;
     t.prevPoseTimeMs = 0;
     t.jumpConfirmFrames = 0;
     t.wasJumpingStance = false;
@@ -993,13 +1114,20 @@ export class PoseEngine {
         z: p.z,
         visibility: p.visibility ?? 0.9,
       }));
+      const nose = landmarks[LM.NOSE];
       const lSh = landmarks[LM.LEFT_SHOULDER];
       const rSh = landmarks[LM.RIGHT_SHOULDER];
       const lHip = landmarks[LM.LEFT_HIP];
       const rHip = landmarks[LM.RIGHT_HIP];
       const cx = (lSh.x + rSh.x + lHip.x + rHip.x) * 0.25;
       const cy = (lSh.y + rSh.y + lHip.y + rHip.y) * 0.25;
-      candidates.push({ landmarks, cx, cy });
+      const score =
+        (nose?.visibility ?? 0.5) +
+        lSh.visibility +
+        rSh.visibility +
+        lHip.visibility +
+        rHip.visibility;
+      candidates.push({ landmarks, cx, cy, score });
     }
 
     const assigned = this.assignCandidatesToSlots(candidates, now);
@@ -1104,6 +1232,7 @@ export class PoseEngine {
     }
     tracker.wasHandsRaised = false;
     tracker.prevHipY = null;
+    tracker.prevShoulderY = null;
     tracker.prevPoseTimeMs = 0;
     tracker.jumpConfirmFrames = 0;
     tracker.wasJumpingStance = false;
@@ -1450,6 +1579,7 @@ export class PoseEngine {
           : ZONE_BOUNDS.P2_IDEAL_X
         : 0.5;
     const cal = tracker.calibration ?? {
+      standingNoseY: 0.2,
       standingShoulderY: 0.32,
       standingHipY: 0.56,
       standingAnkleY: 0.88,
@@ -1458,31 +1588,37 @@ export class PoseEngine {
       calibratedAt: 0,
     };
 
-    // Compact 2P Steering vs 1P Steering with calm neutral deadzone
+    // Compact Centered Steering: ±0.10 frame width + gentle torsoTilt reaches full ±1.0 with calm ±0.08 deadzone
     let rawLean: number;
     if (this.playerMode === 2) {
-      // Compact 2P space: ±0.14 frame width + responsive upper-body torsoTilt reaches full ±1.0 lean
-      const compactShift = (bodyCenterX - cal.centerX) / 0.14;
-      const tiltComponent = torsoTilt * 4.2;
-      rawLean = compactShift * 0.65 + tiltComponent * 0.55;
+      const compactShift = (bodyCenterX - cal.centerX) / 0.10;
+      const tiltComponent = torsoTilt * 3.8;
+      rawLean = compactShift * 1.0 + tiltComponent * 0.5;
       const deadzone = 0.08;
       if (Math.abs(rawLean) <= deadzone) {
         rawLean = 0;
       } else {
-        rawLean = (Math.sign(rawLean) * (Math.abs(rawLean) - deadzone)) / (1 - deadzone);
+        rawLean =
+          (Math.sign(rawLean) * (Math.abs(rawLean) - deadzone)) /
+          (1 - deadzone);
       }
     } else {
       const leanSpan = Math.max(0.14, cal.torsoHeight * 0.85);
       rawLean =
         ((bodyCenterX - cal.centerX) / leanSpan) * 1.15 + torsoTilt * 3.0;
-      if (Math.abs(rawLean) <= 0.05) {
+      const deadzone = 0.07;
+      if (Math.abs(rawLean) <= deadzone) {
         rawLean = 0;
+      } else {
+        rawLean =
+          (Math.sign(rawLean) * (Math.abs(rawLean) - deadzone)) /
+          (1 - deadzone);
       }
     }
     const clampedLean = clamp(rawLean, -1, 1);
     const leanX = tracker.leanFilter.filter(clampedLean, now);
 
-    // Vertical stance detection + Zero Phantom-Jumps (strict AND + 2-frame confirmation + upward impulse)
+    // 0-Frame-Lag Instant Jump, Easy Ducking & Zero Phantom-Jumps
     const poseDtSec =
       tracker.prevPoseTimeMs > 0
         ? Math.min(0.15, Math.max(0.01, (now - tracker.prevPoseTimeMs) / 1000))
@@ -1490,50 +1626,78 @@ export class PoseEngine {
     tracker.prevPoseTimeMs = now;
     const hipVelY =
       tracker.prevHipY !== null ? (hipY - tracker.prevHipY) / poseDtSec : 0;
+    const shoulderVelY =
+      tracker.prevShoulderY !== null
+        ? (shoulderY - tracker.prevShoulderY) / poseDtSec
+        : 0;
     tracker.prevHipY = hipY;
+    tracker.prevShoulderY = shoulderY;
 
+    const standingNoseY =
+      cal.standingNoseY ?? cal.standingShoulderY - cal.torsoHeight * 0.45;
+    const noseDelta = nose.visibility >= 0.3 ? nose.y - standingNoseY : 0;
     const shoulderDelta = shoulderY - cal.standingShoulderY; // positive = lower (ducking), negative = higher (jumping)
     const hipDelta = hipY - cal.standingHipY;
 
-    const duckThreshold = cal.torsoHeight * 0.38;
+    // Easy ducking: mild knee bend OR lowering head
+    const duckShoulderThresh = cal.torsoHeight * 0.16;
+    const duckHipThresh = cal.torsoHeight * 0.13;
+    const duckNoseThresh = cal.torsoHeight * 0.18;
+    const isDuckingPose =
+      shoulderDelta > duckShoulderThresh ||
+      hipDelta > duckHipThresh ||
+      noseDelta > duckNoseThresh;
+
     const hipJumpThreshold = -cal.torsoHeight * 0.3;
     const shoulderJumpThreshold = -cal.torsoHeight * 0.28;
 
+    // 0-frame-lag upward velocity trigger + strict AND-condition for sustained hold
+    const instantJumpImpulse =
+      hipVelY < -0.24 &&
+      shoulderVelY < -0.2 &&
+      hipDelta < -cal.torsoHeight * 0.12 &&
+      shoulderDelta < -cal.torsoHeight * 0.1;
+    const sustainedJumpHold =
+      tracker.wasJumpingStance &&
+      hipDelta < -cal.torsoHeight * 0.15 &&
+      shoulderDelta < -cal.torsoHeight * 0.14;
     const jumpConditionMet =
       hipDelta < hipJumpThreshold && shoulderDelta < shoulderJumpThreshold;
+
     if (jumpConditionMet) {
       tracker.jumpConfirmFrames = Math.min(10, tracker.jumpConfirmFrames + 1);
     } else {
       tracker.jumpConfirmFrames = 0;
-      tracker.wasJumpingStance = false;
     }
 
     let stance: Stance = 'standing';
     let duckAmount = 0;
     let jumpHeight = 0;
 
-    if (shoulderDelta > duckThreshold) {
+    if (isDuckingPose && !instantJumpImpulse) {
       stance = 'ducking';
       tracker.jumpConfirmFrames = 0;
       tracker.wasJumpingStance = false;
-      duckAmount = Math.min(
-        1,
-        (shoulderDelta - duckThreshold) / (cal.torsoHeight * 0.45) + 0.35
-      );
+      const dSh = (shoulderDelta - duckShoulderThresh) / (cal.torsoHeight * 0.32);
+      const dHip = (hipDelta - duckHipThresh) / (cal.torsoHeight * 0.28);
+      const dNose = (noseDelta - duckNoseThresh) / (cal.torsoHeight * 0.32);
+      duckAmount = clamp(Math.max(dSh, dHip, dNose) + 0.35, 0.35, 1);
     } else if (
-      tracker.jumpConfirmFrames >= 2 &&
-      (tracker.wasJumpingStance ||
-        hipVelY < -0.06 ||
-        hipDelta < -cal.torsoHeight * 0.36)
+      instantJumpImpulse ||
+      sustainedJumpHold ||
+      (tracker.jumpConfirmFrames >= 2 &&
+        (hipVelY < -0.06 || hipDelta < -cal.torsoHeight * 0.36))
     ) {
       stance = 'jumping';
       tracker.wasJumpingStance = true;
       jumpHeight = Math.min(
         1,
-        (-Math.max(hipDelta, shoulderDelta) - Math.abs(shoulderJumpThreshold)) /
+        (-Math.max(hipDelta, shoulderDelta) - cal.torsoHeight * 0.12) /
           (cal.torsoHeight * 0.35) +
           0.45
       );
+    } else {
+      tracker.wasJumpingStance = false;
     }
 
     // Arms spread check (both wrists wide outside shoulders)
@@ -1564,6 +1728,11 @@ export class PoseEngine {
         (shoulderY - tracker.calibration.standingShoulderY) * emaAlpha;
       tracker.calibration.standingHipY +=
         (hipY - tracker.calibration.standingHipY) * emaAlpha;
+      if (nose.visibility >= 0.3) {
+        const prevNose = tracker.calibration.standingNoseY ?? nose.y;
+        tracker.calibration.standingNoseY =
+          prevNose + (nose.y - prevNose) * emaAlpha;
+      }
       tracker.calibration.torsoHeight = Math.max(
         0.12,
         tracker.calibration.standingHipY - tracker.calibration.standingShoulderY

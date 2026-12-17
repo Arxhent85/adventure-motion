@@ -68,6 +68,7 @@ export interface LandmarkPoint {
 }
 
 export interface CalibrationProfile {
+  standingNoseY?: number;
   standingShoulderY: number;
   standingHipY: number;
   standingAnkleY: number;

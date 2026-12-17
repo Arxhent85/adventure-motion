@@ -35,6 +35,7 @@ interface ObstacleItem {
   group: THREE.Group;
   z: number;
   resolved: boolean;
+  passed?: boolean;
 }
 
 interface CoinItem {
@@ -987,6 +988,13 @@ export class ReflexRidgeScene implements MiniGameScene {
 
     // Countdown before moving
     if (this.countdownTimer > 0) {
+      if (pose.detected && pose.stance === 'standing') {
+        (
+          poseEngine as typeof poseEngine & {
+            captureStandingBaseline?: (slot?: PlayerSlot) => boolean;
+          }
+        ).captureStandingBaseline?.(this.playerIndex);
+      }
       this.countdownTimer -= dt;
       const curInt = Math.ceil(this.countdownTimer);
       if (curInt < this.lastCountdownInt && curInt >= 0) {
@@ -1010,14 +1018,14 @@ export class ReflexRidgeScene implements MiniGameScene {
     const isJumping = pose.stance === 'jumping' || Boolean(pose.handsRaisedJump);
     if (isJumping && !this.wasJumping && !this.isAirborne) {
       this.isAirborne = true;
-      this.jumpVy = 9.8; // Peak ~2.28m, airtime ~0.93s with gravity 21.0
+      this.jumpVy = 12.6; // High clear parabolic arc (~1.4s airtime with gravity 18.0)
       soundEngine.playJump();
       this.spawnBurst(pose.leanX * 1.1, 0.25, 0.2, '#38bdf8', 10, true);
     }
     this.wasJumping = isJumping;
 
     if (this.isAirborne) {
-      this.jumpVy -= 21.0 * dt;
+      this.jumpVy -= 18.0 * dt;
       this.jumpVisualY += this.jumpVy * dt;
       if (this.jumpVisualY <= 0) {
         this.jumpVisualY = 0;
@@ -1131,15 +1139,24 @@ export class ReflexRidgeScene implements MiniGameScene {
       ob.z += dz;
       ob.group.position.z = ob.z;
 
-      if (!ob.resolved && ob.z >= -0.65 && ob.z <= 0.75) {
+      if (!ob.resolved && ob.z >= -0.65 && ob.z <= 0.85) {
+        if (ob.kind === 'jump') {
+          if (this.jumpVisualY > 0.2 || pose.stance === 'jumping' || Boolean(pose.handsRaisedJump)) {
+            ob.passed = true;
+          }
+          if (!ob.passed && ob.z < 0.35) {
+            // Latency-tolerant window: wait up to z = 0.35 before penalizing a late jump
+            continue;
+          }
+        }
+
         ob.resolved = true;
         let dodgedCleanly = false;
 
         if (ob.kind === 'duck') {
           dodgedCleanly = pose.stance === 'ducking';
         } else if (ob.kind === 'jump') {
-          dodgedCleanly =
-            this.jumpVisualY > 0.55 || pose.stance === 'jumping' || Boolean(pose.handsRaisedJump);
+          dodgedCleanly = Boolean(ob.passed);
         } else if (ob.kind === 'dodge-right') {
           dodgedCleanly = playerX > 0.22;
         } else if (ob.kind === 'dodge-left') {

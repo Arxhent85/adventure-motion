@@ -48,6 +48,7 @@ interface RiverFeature {
   z: number;
   hitRadius: number;
   resolved: boolean;
+  passed?: boolean;
   /** True 3D parabolic 18m waterfall cascade for waterfall drops */
   parabolicWaterfall?: ParabolicWaterfallCascade;
 }
@@ -1585,6 +1586,16 @@ export class RiverRushScene implements MiniGameScene {
 
     // Countdown before launch
     if (this.countdownTimer > 0) {
+      const pe = poseEngine as typeof poseEngine & {
+        captureStandingBaseline?: (slot?: PlayerSlot) => boolean;
+      };
+      if (pose.detected && pose.stance === 'standing') {
+        pe.captureStandingBaseline?.(this.playerIndex);
+      }
+      if (this.playerMode === 2 && pose2?.detected && pose2.stance === 'standing') {
+        pe.captureStandingBaseline?.(1);
+      }
+
       this.countdownTimer -= dt;
       const curInt = Math.ceil(this.countdownTimer);
       if (curInt < this.lastCountdownInt && curInt >= 0) {
@@ -1621,7 +1632,7 @@ export class RiverRushScene implements MiniGameScene {
       if (this.statusLabelTimer <= 0) this.statusLabel = undefined;
     }
 
-    // 2P Coop Synchronization Boat Physics (Sync Bonus vs Torque Conflict vs One-Sided Lean!)
+    // Forgiving 2P Coop Synchronization Boat Physics
     let effectiveLean = pose.leanX;
     let coopSpeedDelta = 0;
     let targetYawConflict = 0;
@@ -1629,27 +1640,27 @@ export class RiverRushScene implements MiniGameScene {
 
     if (this.playerMode === 2 && pose2) {
       const leanProd = pose.leanX * pose2.leanX;
-      if (leanProd > 0.08) {
+      if (leanProd > 0.04) {
         // Synchrones Lehnen: full crisp steering + speed bonus + SYNC!
-        effectiveLean = (pose.leanX + pose2.leanX) * 0.5;
+        effectiveLean = THREE.MathUtils.clamp((pose.leanX + pose2.leanX) * 0.72, -1, 1);
         coopSpeedDelta = 1.8;
         this.coopSyncTimer = 0.45;
         if (!this.inWaterfallDrop && this.statusLabelTimer <= 0.15) {
           this.setStatus('SYNC!', 0.55);
         }
-      } else if (leanProd < -0.1) {
-        // Gegensätzliches Lehnen: torque conflict! Wobble, minimal steering, speed drag!
-        effectiveLean = (pose.leanX + pose2.leanX) * 0.15;
-        coopSpeedDelta = -3.2;
-        targetYawConflict = (pose.leanX - pose2.leanX) * 0.24 + Math.sin(now * 0.018) * 0.08;
-        this.coopConflictTimer = 0.55;
-        if (!this.inWaterfallDrop) {
-          this.setStatus('ZUSAMMEN LEHNEN!', 0.75);
-        }
+      } else if (leanProd >= -0.35) {
+        // Single player leaning / mild mismatch: NO penalty, NO speed drag, forgiving combined steering!
+        effectiveLean = THREE.MathUtils.clamp((pose.leanX + pose2.leanX) * 0.7, -1, 1);
+        targetCoopRollBias = (pose.leanX + pose2.leanX) * 0.1;
       } else {
-        // Only one player leans (or both neutral): half steering + one-sided roll tilt
-        effectiveLean = (pose.leanX + pose2.leanX) * 0.5;
-        targetCoopRollBias = (pose.leanX + pose2.leanX) * 0.14;
+        // Strong counter-lean (< -0.35): gentle wobble without blocking steering or heavy drag
+        effectiveLean = THREE.MathUtils.clamp((pose.leanX + pose2.leanX) * 0.55, -1, 1);
+        targetYawConflict = (pose.leanX - pose2.leanX) * 0.15 + Math.sin(now * 0.015) * 0.05;
+        targetCoopRollBias = (pose.leanX - pose2.leanX) * 0.1;
+        this.coopConflictTimer = 0.4;
+        if (!this.inWaterfallDrop) {
+          this.setStatus('ZUSAMMEN LEHNEN!', 0.65);
+        }
       }
     }
 
@@ -1726,13 +1737,13 @@ export class RiverRushScene implements MiniGameScene {
       if (p1Edge) this.p1JumpAt = tSec;
       if (p2Edge) this.p2JumpAt = tSec;
 
-      if ((p1Edge || p2Edge) && Math.abs(this.p1JumpAt - this.p2JumpAt) <= 0.35 && !this.inWaterfallDrop) {
-        // SYNCHRONIZED MEGA-COOP-SPRUNG!
+      if ((p1Edge || p2Edge) && Math.abs(this.p1JumpAt - this.p2JumpAt) <= 0.7 && !this.inWaterfallDrop) {
+        // SYNCHRONIZED MEGA-COOP-SPRUNG (generous 0.70s partner window, even mid-air!)
         this.p1JumpAt = -999;
         this.p2JumpAt = -999;
         this.raftAirborne = true;
         this.raftAirTime = 0;
-        this.raftVy = Math.max(this.raftVy, 12.2);
+        this.raftVy = Math.max(this.raftVy, 13.4);
         this.boostTimer = Math.max(this.boostTimer, 1.4);
         this.score += 150;
         soundEngine.playJump();
@@ -1742,19 +1753,19 @@ export class RiverRushScene implements MiniGameScene {
         this.emitSplashFountain(this.raftLaneX, 0.15, 0.25, 0.95);
         this.emitSparkBurst(this.raftLaneX, 1.2, 0, '#bef264', 18, 1.2);
       } else if ((p1Edge || p2Edge) && !this.raftAirborne) {
-        // Single-player jump in 2P Coop: crisp mini-hop (upgrades to 12.2 if partner joins within 350ms!)
+        // Single-player jump in 2P Coop: full-height solo hop (upgrades to 13.4 if partner joins within 0.70s!)
         this.raftAirborne = true;
         this.raftAirTime = 0;
-        this.raftVy = 7.8;
-        this.raftRoll += p1Edge ? 0.16 : -0.16;
+        this.raftVy = 9.4;
+        this.raftRoll += p1Edge ? 0.12 : -0.12;
         soundEngine.playJump();
-        soundEngine.playSplash(0.38);
-        this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.5);
+        soundEngine.playSplash(0.42);
+        this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.55);
       }
     } else if (p1Edge && !this.raftAirborne) {
       this.raftAirborne = true;
       this.raftAirTime = 0;
-      this.raftVy = 9.8; // Peak ~2.34m with gravity 20.5 — clears rocks & driftwood cleanly!
+      this.raftVy = 9.4; // Clean jump arc over driftwood & river rocks!
       soundEngine.playJump();
       soundEngine.playSplash(0.5);
       this.emitSplashFountain(this.raftLaneX, 0.1, 0.3, 0.65);
@@ -2164,22 +2175,26 @@ export class RiverRushScene implements MiniGameScene {
         } else if (f.kind === 'rock' || f.kind === 'driftwood') {
           const hit = dx < f.hitRadius;
           const clearedByJump =
-            (f.kind === 'driftwood' && this.raftY > 0.55) ||
-            (f.kind === 'rock' && this.raftY > 0.82);
+            (f.kind === 'driftwood' && this.raftY > 0.32) ||
+            (f.kind === 'rock' && this.raftY > 0.48);
 
-          if (hit && !clearedByJump) {
+          if (hit && clearedByJump) {
+            f.passed = true;
+          }
+
+          if (hit && !clearedByJump && !f.passed && f.z >= 0.35) {
             f.resolved = true;
             this.handleObstacleHit();
             if (this.finished) return;
-          } else if (f.z >= 0.45) {
+          } else if (f.z >= 0.45 || (f.passed && f.z >= 0.2)) {
             f.resolved = true;
             this.dodged++;
             this.combo++;
             this.maxCombo = Math.max(this.maxCombo, this.combo);
-            const pts = (clearedByJump && hit ? 140 : 90) + this.combo * 15;
+            const pts = (f.passed ? 140 : 90) + this.combo * 15;
             this.score += pts;
             soundEngine.playDodge();
-            if (clearedByJump && hit) {
+            if (f.passed) {
               this.addCallout(`ÜBERSPRUNGEN! +${pts}`, '#bef264');
             } else if (dx < f.hitRadius + 1.15) {
               // Close carve spray on lens!

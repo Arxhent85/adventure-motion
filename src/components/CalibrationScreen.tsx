@@ -280,21 +280,33 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
                   className="!w-[240px] sm:!w-[340px] lg:!w-[460px] [@media(max-height:520px)]:!w-[255px]"
                 />
 
-                {/* Silhouette Zone Guides aligned with 0.02..0.47 / 0.47..0.53 / 0.53..0.98 */}
+                {/* Silhouette Zone Guides aligned with 0.02..0.47 (center 0.26) / 0.47..0.53 / 0.53..0.98 (center 0.74) */}
                 {is2P ? (
                   <div className="pointer-events-none absolute inset-0 z-20">
-                    {/* P1 Left Zone (0.02..0.47) */}
+                    {/* P1 Left Zone Box (0.02..0.47) */}
                     <div
-                      className={`absolute left-[2%] w-[45%] top-[8%] bottom-[9%] rounded-xl border-2 border-dashed flex flex-col items-center justify-between py-1 px-1 transition-colors ${
+                      className={`absolute left-[2%] w-[45%] top-[8%] bottom-[9%] rounded-xl border-2 border-dashed transition-colors ${
                         p1Bad
                           ? 'border-rose-400 bg-rose-500/15 animate-pulse'
                           : p1Ready
                             ? 'border-cyan-300 bg-cyan-400/10'
                             : 'border-lime-300/60 bg-black/10'
                       }`}
-                    >
+                    />
+                    {/* P1 Target Center Alignment Guide at exact 26% (0.26) */}
+                    <div className="absolute left-[26%] -translate-x-1/2 top-[8%] bottom-[9%] w-[40%] flex flex-col items-center justify-between py-1 px-1">
+                      <div
+                        aria-hidden="true"
+                        className={`absolute inset-y-4 left-1/2 -translate-x-1/2 border-l-2 border-dashed ${
+                          p1Bad
+                            ? 'border-rose-400/75'
+                            : p1Ready
+                              ? 'border-cyan-300/80'
+                              : 'border-cyan-200/50'
+                        }`}
+                      />
                       <span
-                        className={`px-1.5 py-0.5 rounded-full text-[8px] sm:text-[10px] font-black uppercase tracking-wide ${
+                        className={`relative z-10 px-1.5 py-0.5 rounded-full text-[8px] sm:text-[10px] font-black uppercase tracking-wide whitespace-nowrap ${
                           p1Bad
                             ? 'bg-rose-600 text-white'
                             : p1Ready
@@ -304,12 +316,23 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
                       >
                         Spieler 1 Links
                       </span>
-                      <PlayerSilhouetteSvg
-                        active={p1Ready}
-                        color={p1Bad ? '#fda4af' : p1Ready ? '#22d3ee' : '#bef264'}
-                      />
+                      <div className="relative z-10 flex flex-col items-center">
+                        <PlayerSilhouetteSvg
+                          active={p1Ready}
+                          color={p1Bad ? '#fda4af' : p1Ready ? '#22d3ee' : '#bef264'}
+                        />
+                        <div
+                          className={`-mt-1 w-9 sm:w-12 h-2 rounded-full border border-dashed ${
+                            p1Bad
+                              ? 'border-rose-300 bg-rose-500/30'
+                              : p1Ready
+                                ? 'border-cyan-300 bg-cyan-400/25'
+                                : 'border-cyan-200/60 bg-cyan-300/10'
+                          }`}
+                        />
+                      </div>
                       <span
-                        className={`text-[8px] sm:text-[9px] font-extrabold drop-shadow px-1.5 py-0.5 rounded-full ${
+                        className={`relative z-10 text-[8px] sm:text-[9px] font-extrabold drop-shadow px-1.5 py-0.5 rounded-full whitespace-nowrap ${
                           p1Bad
                             ? 'bg-rose-700/90 text-yellow-200'
                             : p1Ready
@@ -330,18 +353,30 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
                       }`}
                     />
 
-                    {/* P2 Right Zone (0.53..0.98) */}
+                    {/* P2 Right Zone Box (0.53..0.98) */}
                     <div
-                      className={`absolute left-[53%] w-[45%] top-[8%] bottom-[9%] rounded-xl border-2 border-dashed flex flex-col items-center justify-between py-1 px-1 transition-colors ${
+                      className={`absolute left-[53%] w-[45%] top-[8%] bottom-[9%] rounded-xl border-2 border-dashed transition-colors ${
                         p2Bad
                           ? 'border-rose-400 bg-rose-500/15 animate-pulse'
                           : p2Ready
                             ? 'border-orange-400 bg-orange-500/10'
                             : 'border-orange-300/60 bg-black/10'
                       }`}
-                    >
+                    />
+                    {/* P2 Target Center Alignment Guide at exact 74% (0.74) */}
+                    <div className="absolute left-[74%] -translate-x-1/2 top-[8%] bottom-[9%] w-[40%] flex flex-col items-center justify-between py-1 px-1">
+                      <div
+                        aria-hidden="true"
+                        className={`absolute inset-y-4 left-1/2 -translate-x-1/2 border-l-2 border-dashed ${
+                          p2Bad
+                            ? 'border-rose-400/75'
+                            : p2Ready
+                              ? 'border-orange-300/80'
+                              : 'border-orange-200/50'
+                        }`}
+                      />
                       <span
-                        className={`px-1.5 py-0.5 rounded-full text-[8px] sm:text-[10px] font-black uppercase tracking-wide ${
+                        className={`relative z-10 px-1.5 py-0.5 rounded-full text-[8px] sm:text-[10px] font-black uppercase tracking-wide whitespace-nowrap ${
                           p2Bad
                             ? 'bg-rose-600 text-white'
                             : p2Ready
@@ -351,12 +386,23 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
                       >
                         Spieler 2 Rechts
                       </span>
-                      <PlayerSilhouetteSvg
-                        active={p2Ready}
-                        color={p2Bad ? '#fda4af' : p2Ready ? '#fb923c' : '#fed7aa'}
-                      />
+                      <div className="relative z-10 flex flex-col items-center">
+                        <PlayerSilhouetteSvg
+                          active={p2Ready}
+                          color={p2Bad ? '#fda4af' : p2Ready ? '#fb923c' : '#fed7aa'}
+                        />
+                        <div
+                          className={`-mt-1 w-9 sm:w-12 h-2 rounded-full border border-dashed ${
+                            p2Bad
+                              ? 'border-rose-300 bg-rose-500/30'
+                              : p2Ready
+                                ? 'border-orange-300 bg-orange-400/25'
+                                : 'border-orange-200/60 bg-orange-300/10'
+                          }`}
+                        />
+                      </div>
                       <span
-                        className={`text-[8px] sm:text-[9px] font-extrabold drop-shadow px-1.5 py-0.5 rounded-full ${
+                        className={`relative z-10 text-[8px] sm:text-[9px] font-extrabold drop-shadow px-1.5 py-0.5 rounded-full whitespace-nowrap ${
                           p2Bad
                             ? 'bg-rose-700/90 text-yellow-200'
                             : p2Ready
