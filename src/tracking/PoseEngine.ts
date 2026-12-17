@@ -36,6 +36,7 @@ export const LM = {
 const SLOT_GRACE_MS = 500;
 const HANDS_JUMP_COOLDOWN_MS = 450;
 const HANDS_JUMP_PULSE_MS = 180;
+const HOVER_GRACE_MS = 450;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -283,10 +284,12 @@ interface PlayerSlotTracker {
   wasHandsRaised: boolean;
   handsJumpCooldownUntil: number;
   handsJumpActiveUntil: number;
-  // Zero-G arm-flap tracking
-  prevAvgWristRelY: number | null;
+  // Zero-G arm-flap & forgiving hover tracking
+  prevLeftWristRelY: number | null;
+  prevRightWristRelY: number | null;
   prevFlapTimeMs: number;
   flapEnergy: number;
+  hoverGraceUntil: number;
   // Demo mode per-player transient state
   demoJumpUntil: number;
   demoDuckUntil: number;
@@ -308,17 +311,19 @@ function createSlotTracker(slot: PlayerSlot): PlayerSlotTracker {
     cursorYFilter: new OneEuroFilter(2.0, 0.18),
     hipYFilter: new OneEuroFilter(2.5, 0.15),
     shoulderYFilter: new OneEuroFilter(2.5, 0.15),
-    depthZFilter: new OneEuroFilter(1.8, 0.08),
-    flapFilter: new OneEuroFilter(3.5, 0.2),
+    depthZFilter: new OneEuroFilter(1.6, 0.14),
+    flapFilter: new OneEuroFilter(4.0, 0.25),
     lastCentroidX: null,
     lastCentroidY: null,
     lastSeenMs: 0,
     wasHandsRaised: false,
     handsJumpCooldownUntil: 0,
     handsJumpActiveUntil: 0,
-    prevAvgWristRelY: null,
+    prevLeftWristRelY: null,
+    prevRightWristRelY: null,
     prevFlapTimeMs: 0,
     flapEnergy: 0,
+    hoverGraceUntil: 0,
     demoJumpUntil: 0,
     demoDuckUntil: 0,
     demoHandsJumpCooldownUntil: 0,
@@ -663,9 +668,11 @@ export class PoseEngine {
     t.wasHandsRaised = false;
     t.handsJumpCooldownUntil = 0;
     t.handsJumpActiveUntil = 0;
-    t.prevAvgWristRelY = null;
+    t.prevLeftWristRelY = null;
+    t.prevRightWristRelY = null;
     t.prevFlapTimeMs = 0;
     t.flapEnergy = 0;
+    t.hoverGraceUntil = 0;
     t.demoJumpUntil = 0;
     t.demoDuckUntil = 0;
     t.demoHandsJumpCooldownUntil = 0;
@@ -916,8 +923,10 @@ export class PoseEngine {
       tracker.lastCentroidY = null;
     }
     tracker.wasHandsRaised = false;
-    tracker.prevAvgWristRelY = null;
+    tracker.prevLeftWristRelY = null;
+    tracker.prevRightWristRelY = null;
     tracker.flapEnergy = Math.max(0, tracker.flapEnergy * 0.85);
+    tracker.hoverGraceUntil = 0;
     tracker.state = {
       ...tracker.state,
       playerIndex: slot,
@@ -973,9 +982,13 @@ export class PoseEngine {
     const p1Space = this.demoKeys.has('Space');
     const p1DepthBack = this.demoKeys.has('KeyQ');
     const p1DepthFwd = this.demoKeys.has('KeyE');
-    const p1Hover = is2P
+    const p1HoverRaw = is2P
       ? this.demoKeys.has('ShiftLeft')
       : this.demoKeys.has('ShiftLeft') || this.demoKeys.has('ShiftRight');
+    if (p1HoverRaw) {
+      p1.hoverGraceUntil = now + HOVER_GRACE_MS;
+    }
+    const p1Hover = p1HoverRaw || now < p1.hoverGraceUntil;
 
     if (p1Left) {
       p1TargetLean = -0.92;
@@ -1008,9 +1021,9 @@ export class PoseEngine {
     const p1HandsRaisedJump = now < p1.demoHandsJumpActiveUntil;
 
     if (p1Space) {
-      p1.demoFlapEnergy = Math.min(1, p1.demoFlapEnergy + p1Dt * 4.5);
+      p1.demoFlapEnergy = Math.min(1, p1.demoFlapEnergy + p1Dt * 5.2);
     } else {
-      p1.demoFlapEnergy = Math.max(0, p1.demoFlapEnergy - p1Dt * 2.2);
+      p1.demoFlapEnergy = Math.max(0, p1.demoFlapEnergy - p1Dt * 1.65);
     }
 
     const p1SmoothedLean = p1.leanFilter.filter(p1TargetLean, now);
@@ -1075,8 +1088,12 @@ export class PoseEngine {
       const p2JumpKey = this.demoKeys.has('ArrowUp') || p2ActionKey;
       const p2DepthBack = this.demoKeys.has('KeyN');
       const p2DepthFwd = this.demoKeys.has('KeyM');
-      const p2Hover =
+      const p2HoverRaw =
         this.demoKeys.has('ControlRight') || this.demoKeys.has('Slash');
+      if (p2HoverRaw) {
+        p2.hoverGraceUntil = now + HOVER_GRACE_MS;
+      }
+      const p2Hover = p2HoverRaw || now < p2.hoverGraceUntil;
 
       let p2Stance: Stance = 'standing';
       if (now < p2.demoDuckUntil || p2Duck) {
@@ -1101,9 +1118,9 @@ export class PoseEngine {
       const p2HandsRaisedJump = now < p2.demoHandsJumpActiveUntil;
 
       if (p2ActionKey) {
-        p2.demoFlapEnergy = Math.min(1, p2.demoFlapEnergy + p2Dt * 4.5);
+        p2.demoFlapEnergy = Math.min(1, p2.demoFlapEnergy + p2Dt * 5.2);
       } else {
-        p2.demoFlapEnergy = Math.max(0, p2.demoFlapEnergy - p2Dt * 2.2);
+        p2.demoFlapEnergy = Math.max(0, p2.demoFlapEnergy - p2Dt * 1.65);
       }
 
       const p2SmoothedLean = p2.leanFilter.filter(p2TargetLean, now);
@@ -1249,48 +1266,81 @@ export class PoseEngine {
     tracker.wasHandsRaised = handsRaised;
     const handsRaisedJump = now < tracker.handsJumpActiveUntil;
 
-    // DepthZ estimation (-1 back .. +1 forward) from shoulder width + torso height vs baseline
+    // Responsive DepthZ estimation (-1 back .. +1 forward)
+    // Tuned so 1-2 comfortable steps forward or back smoothly covers the full -1.0..+1.0 chamber depth
     const baseShoulderW = Math.max(0.08, tracker.calibrationShoulderWidth);
     const currentScale = shoulderWidth * 0.55 + currentTorsoHeight * 0.45;
     const baseScale = baseShoulderW * 0.55 + cal.torsoHeight * 0.45;
-    const rawDepthZ = clamp(((currentScale / Math.max(0.08, baseScale)) - 1.0) * 3.2, -1, 1);
+    const scaleDelta = currentScale / Math.max(0.08, baseScale) - 1.0;
+    const softDeadzone = 0.02;
+    const adjustedDelta =
+      Math.abs(scaleDelta) <= softDeadzone
+        ? 0
+        : scaleDelta - Math.sign(scaleDelta) * softDeadzone;
+    const rawDepthZ = clamp(adjustedDelta * 4.8, -1, 1);
     const depthZ = clamp(tracker.depthZFilter.filter(rawDepthZ, now), -1, 1);
 
-    // Zero-G Arm Flap Impulse (0..1) & Hover Spread (Raumknall)
-    const avgWristRelY = (lWri.y + rWri.y) * 0.5 - shoulderY;
+    // Silky Zero-G Arm Flap Impulse (0..1) — continuous, stutter-free dual-arm velocity integration
+    const normTorso = Math.max(0.12, cal.torsoHeight);
+    const leftWristRelY = (lWri.y - shoulderY) / normTorso;
+    const rightWristRelY = (rWri.y - shoulderY) / normTorso;
     const flapDtSec =
       tracker.prevFlapTimeMs > 0
-        ? Math.min(0.15, Math.max(0.01, (now - tracker.prevFlapTimeMs) / 1000))
+        ? Math.min(0.12, Math.max(0.008, (now - tracker.prevFlapTimeMs) / 1000))
         : 0.033;
     tracker.prevFlapTimeMs = now;
 
-    if (
-      tracker.prevAvgWristRelY !== null &&
-      lWri.visibility >= 0.35 &&
-      rWri.visibility >= 0.35 &&
-      wristSpan > shoulderWidth * 1.25
-    ) {
-      const wristVelY = (avgWristRelY - tracker.prevAvgWristRelY) / flapDtSec;
-      // Downward push (positive velY) or energetic wing flapping feeds lift impulse
-      if (wristVelY > 0.35) {
-        tracker.flapEnergy = Math.min(1, tracker.flapEnergy + wristVelY * 0.32);
-      } else if (Math.abs(wristVelY) > 0.65) {
-        tracker.flapEnergy = Math.min(1, tracker.flapEnergy + Math.abs(wristVelY) * 0.14);
-      } else {
-        tracker.flapEnergy = Math.max(0, tracker.flapEnergy - flapDtSec * 1.9);
+    const leftVis = lWri.visibility >= 0.3;
+    const rightVis = rWri.visibility >= 0.3;
+    let armImpulse = 0;
+    let lVel = 0;
+    let rVel = 0;
+
+    if (leftVis && tracker.prevLeftWristRelY !== null) {
+      lVel = (leftWristRelY - tracker.prevLeftWristRelY) / flapDtSec;
+      if (lVel > 0.18) {
+        armImpulse += lVel * 0.24;
+      } else if (lVel < -0.22) {
+        armImpulse += Math.abs(lVel) * 0.13;
       }
-    } else {
-      tracker.flapEnergy = Math.max(0, tracker.flapEnergy - flapDtSec * 2.2);
     }
-    tracker.prevAvgWristRelY = avgWristRelY;
+    if (rightVis && tracker.prevRightWristRelY !== null) {
+      rVel = (rightWristRelY - tracker.prevRightWristRelY) / flapDtSec;
+      if (rVel > 0.18) {
+        armImpulse += rVel * 0.24;
+      } else if (rVel < -0.22) {
+        armImpulse += Math.abs(rVel) * 0.13;
+      }
+    }
+
+    // Synergy boost when both arms flap together smoothly
+    if (leftVis && rightVis && lVel * rVel > 0 && armImpulse > 0) {
+      armImpulse *= 1.25;
+    }
+
+    if (armImpulse > 0.01) {
+      tracker.flapEnergy = Math.min(1, tracker.flapEnergy + Math.min(0.45, armImpulse * 0.45));
+    } else {
+      tracker.flapEnergy = Math.max(0, tracker.flapEnergy - flapDtSec * 1.15);
+    }
+
+    tracker.prevLeftWristRelY = leftVis ? leftWristRelY : null;
+    tracker.prevRightWristRelY = rightVis ? rightWristRelY : null;
     const flapImpulse = clamp(tracker.flapFilter.filter(tracker.flapEnergy, now), 0, 1);
 
-    const hoverSpread =
-      lWri.visibility >= 0.35 &&
-      rWri.visibility >= 0.35 &&
-      wristSpan > shoulderWidth * 2.05 &&
-      Math.abs(lWri.y - shoulderY) < cal.torsoHeight * 0.65 &&
-      Math.abs(rWri.y - shoulderY) < cal.torsoHeight * 0.65;
+    // Rock-solid Forgiving Zero-G Hover (wide angle tolerance + 450ms grace hold timer)
+    const rawHoverSpread =
+      !handsRaised &&
+      leftVis &&
+      rightVis &&
+      wristSpan > shoulderWidth * 1.65 &&
+      Math.abs(lWri.y - shoulderY) < normTorso * 1.05 &&
+      Math.abs(rWri.y - shoulderY) < normTorso * 1.05;
+
+    if (rawHoverSpread) {
+      tracker.hoverGraceUntil = now + HOVER_GRACE_MS;
+    }
+    const hoverSpread = rawHoverSpread || now < tracker.hoverGraceUntil;
 
     // Menu hand cursor: pick whichever hand is raised higher (above hip level)
     const leftRaised = lWri.visibility > 0.35 && lWri.y < hipY + 0.05;

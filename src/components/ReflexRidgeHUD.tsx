@@ -490,29 +490,31 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
             ) : activeDiscipline === '20000-leaks' ? (
               <>
                 <span>
-                  <strong className="text-[#7ed6ff]">Hände, Füße &amp; Kopf:</strong>{' '}
-                  Lecks abdichten!
+                  <strong className="text-[#7ed6ff]">Twister-Modus:</strong>{' '}
+                  Alle Lecks gleichzeitig zuhalten!
                 </span>
                 <span>•</span>
                 <span>
-                  <strong className="text-[#ffe36e]">Halten:</strong> 0,5s bis grün
+                  <strong className="text-[#ffe36e]">Hände, Füße &amp; Kopf:</strong>{' '}
+                  Bis zum Druck-Siegel halten
                 </span>
               </>
             ) : activeDiscipline === 'rallyball' ? (
               <>
                 <span>
-                  <strong className="text-[#fb7185]">Hände, Füße &amp; Kopf:</strong>{' '}
-                  Bälle zurückschlagen
+                  <strong className="text-[#fb7185]">Aufschlag &amp; Power-Smash:</strong>{' '}
+                  Hände, Füße &amp; Kopf
                 </span>
                 <span>•</span>
                 <span>
-                  <strong className="text-[#ffe36e]">Blöcke:</strong> Multi-Ball auslösen!
+                  <strong className="text-[#ffe36e]">Fässer &amp; Multi-Ball:</strong>{' '}
+                  Kettenreaktionen!
                 </span>
               </>
             ) : activeDiscipline === 'space-pop' ? (
               <>
                 <span>
-                  <strong className="text-[#c084fc]">Arme flattern:</strong> Aufsteigen
+                  <strong className="text-[#c084fc]">Flügelschlag:</strong> Aufsteigen
                 </span>
                 <span>•</span>
                 <span>
@@ -520,7 +522,7 @@ export const ReflexRidgeHUD: React.FC<ReflexRidgeHUDProps> = ({
                 </span>
                 <span>•</span>
                 <span>
-                  <strong className="text-[#ffe36e]">Blasen:</strong> Berühren!
+                  <strong className="text-[#ffe36e]">Vor/Zurück:</strong> Tiefe!
                 </span>
               </>
             ) : (

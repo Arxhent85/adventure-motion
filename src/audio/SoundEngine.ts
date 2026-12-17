@@ -425,6 +425,115 @@ class SoundEngine {
   }
 
   /**
+   * Musical ascending major/pentatonic scale bubble pop for Raumknall bubble chains!
+   */
+  public playScaleBubblePop(step: number): void {
+    // Bright C-major pentatonic / major ascending scale (C5 -> C7)
+    const scale = [
+      523.25, 587.33, 659.25, 783.99, 880.0,
+      1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0,
+    ];
+    const idx = Math.max(0, Math.min(scale.length - 1, Math.floor(step)));
+    const freq = scale[idx];
+    // Glossy upward soap-bubble chirp landing right on the musical scale pitch
+    this.playTone(freq * 0.52, 0.07, 'sine', 0.17, freq, 0);
+    this.playTone(freq, 0.14, 'triangle', 0.13, freq * 1.03, 0.025);
+    this.playTone(freq * 1.5, 0.16, 'sine', 0.065, undefined, 0.055);
+    this.playNoiseBurst(0.038, 'highpass', 3400, 5600, 1.35, 0.06, 0.003, 0.008);
+  }
+
+  /**
+   * Juicy bass-pop + sparkling 4-note scatter burst when a Mega-Bubble splits!
+   */
+  public playMegaBubbleSplit(): void {
+    // Deep elastic mega-bubble pop
+    this.playTone(170, 0.14, 'sine', 0.24, 520, 0);
+    this.playTone(110, 0.18, 'triangle', 0.18, 48, 0.01);
+    this.playNoiseBurst(0.12, 'bandpass', 1900, 4800, 1.1, 0.14, 0.006, 0.01);
+    // 4-note golden mini-bubble scatter burst
+    const scatter = [783.99, 987.77, 1174.66, 1567.98];
+    scatter.forEach((n, i) => {
+      this.playTone(n * 0.72, 0.085, 'sine', 0.11, n, 0.045 + i * 0.042);
+      this.playTone(n, 0.13, 'triangle', 0.075, undefined, 0.065 + i * 0.042);
+    });
+  }
+
+  /**
+   * Bright triumphant chord arpeggio when clearing a full bubble formation (100% PERFEKT!).
+   */
+  public playFormationClear(): void {
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    chord.forEach((n, i) => {
+      this.playTone(n, 0.18, 'triangle', 0.13, undefined, i * 0.055);
+      this.playTone(n * 2, 0.22, 'sine', 0.055, undefined, i * 0.055 + 0.03);
+    });
+    this.playNoiseBurst(0.24, 'highpass', 3800, 6800, 0.9, 0.06, 0.015, 0.12);
+  }
+
+  /**
+   * Heavy punchy smash + rising flame whoosh for Rally Ball Power-Smash!
+   */
+  public playPowerSmash(): void {
+    // Massive sub-impact thump
+    this.playTone(150, 0.22, 'sine', 0.27, 42, 0);
+    this.playTone(280, 0.16, 'sawtooth', 0.16, 95, 0.008);
+    // Rising blazing flame whoosh
+    this.playNoiseBurst(0.32, 'bandpass', 650, 3200, 1.0, 0.2, 0.01, 0.015);
+    this.playTone(520, 0.22, 'triangle', 0.14, 1480, 0.02);
+  }
+
+  /**
+   * Booming arcade TNT/powder barrel explosion for Rally Ball chain reactions!
+   */
+  public playBarrelExplode(): void {
+    // Deep bass boom
+    this.playTone(92, 0.42, 'sine', 0.3, 26, 0);
+    this.playTone(135, 0.34, 'sawtooth', 0.18, 34, 0.015);
+    // Fiery lowpass + mid-crunch detonation blast
+    this.playNoiseBurst(0.48, 'lowpass', 720, 110, 0.85, 0.28, 0.008, 0);
+    this.playNoiseBurst(0.36, 'bandpass', 1650, 320, 0.9, 0.2, 0.01, 0.02);
+    // Flying wood-splinter crackle tail
+    this.playNoiseBurst(0.22, 'highpass', 2600, 1400, 1.1, 0.11, 0.02, 0.09);
+  }
+
+  /**
+   * Crisp ascending bonus tally tick for Rally Ball rattling Time Bonus.
+   */
+  public playTimeBonusTick(): void {
+    this.playTone(880, 0.055, 'triangle', 0.11, 1174.66, 0);
+    this.playTone(1318.51, 0.065, 'sine', 0.075, undefined, 0.022);
+  }
+
+  /**
+   * Low dramatic two-note underwater shark tension sting for 1000 Lecks.
+   */
+  public playSharkTension(): void {
+    // Iconic deep underwater ominous two-note pulse (E2 -> F2)
+    this.playTone(82.41, 0.28, 'sawtooth', 0.12, 79.0, 0);
+    this.playTone(82.41, 0.3, 'sine', 0.18, undefined, 0);
+    this.playTone(87.31, 0.34, 'sawtooth', 0.14, 84.0, 0.32);
+    this.playTone(87.31, 0.36, 'sine', 0.2, undefined, 0.32);
+    // Low underwater pressure swell
+    this.playNoiseBurst(0.65, 'lowpass', 280, 140, 1.2, 0.14, 0.08, 0);
+  }
+
+  /**
+   * Hydraulic KA-PLOPP lock + shimmering water-drain chime when all Twister leaks seal!
+   */
+  public playPressureSeal(): void {
+    // Heavy hydraulic KA-PLOPP suction lock
+    this.playTone(145, 0.12, 'sine', 0.24, 480, 0);
+    this.playTone(260, 0.1, 'triangle', 0.16, 680, 0.03);
+    this.playNoiseBurst(0.18, 'bandpass', 1400, 420, 1.0, 0.16, 0.01, 0.02);
+    // Shimmering aqua victory chime + draining swirl
+    const chime = [587.33, 880.0, 1174.66, 1760.0];
+    chime.forEach((n, i) => {
+      this.playTone(n, 0.2, 'sine', 0.11, undefined, 0.09 + i * 0.055);
+    });
+    this.playNoiseBurst(0.38, 'highpass', 2400, 1100, 0.9, 0.08, 0.04, 0.12);
+  }
+
+  /**
    * Continuous whitewater rushing ambience using bandpass-filtered noise.
    * Safe to call even if AudioContext is suspended (silently no-ops).
    */

@@ -228,9 +228,14 @@ const SplitHalfOverlay: React.FC<HalfOverlayProps> = ({
         </div>
       </div>
 
-      {/* Upper-band positive callouts (central 60% stays 100% clear) */}
-      {positiveCallouts.length > 0 && hud.countdown <= 0 && (
-        <div className="absolute top-[16%] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1">
+      {/* Upper-band status & positive callouts (central 60% stays 100% clear) */}
+      {(positiveCallouts.length > 0 || hud.statusLabel) && hud.countdown <= 0 && (
+        <div className="absolute top-[15%] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 max-w-[90%]">
+          {hud.statusLabel && (
+            <div className="px-2.5 py-0.5 rounded-full bg-[#ffc82c] border-2 border-[#3a1c08] text-[#3b200c] text-[10px] font-black uppercase tracking-wider shadow whitespace-nowrap">
+              {hud.statusLabel}
+            </div>
+          )}
           {positiveCallouts.slice(-1).map((c) => (
             <div
               key={c.id}

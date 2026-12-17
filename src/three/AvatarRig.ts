@@ -91,8 +91,13 @@ export class AvatarRig {
   private celebrateTimer = 0;
   private animTime = 0;
   private zeroGravity = false;
+  private hologramMode = false;
   private playerBadgeSlot: PlayerSlot | null = null;
   private currentFlapImpulse = 0;
+  private flightVel = new THREE.Vector3();
+  private smoothFlightVel = new THREE.Vector3();
+  private savedMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  private hologramMat: THREE.ShaderMaterial;
 
   // Body parts
   private head: THREE.Group;
@@ -258,6 +263,54 @@ export class AvatarRig {
       transparent: isTransparent,
       opacity: Math.min(1, opacity + 0.12),
       depthWrite: opacity > 0.88,
+    });
+
+    this.hologramMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uCoreColor: { value: new THREE.Color('#38bdf8') },
+        uRimColorA: { value: new THREE.Color('#22d3ee') },
+        uRimColorB: { value: new THREE.Color('#fde047') },
+        uFlash: { value: 0 },
+      },
+      vertexShader: `
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vViewPos = -mvPosition.xyz;
+          vNormalView = normalize(normalMatrix * normal);
+          vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uCoreColor;
+        uniform vec3 uRimColorA;
+        uniform vec3 uRimColorB;
+        uniform float uFlash;
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 N = normalize(vNormalView);
+          vec3 V = normalize(vViewPos);
+          float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+          float fresnel = pow(1.0 - ndotv, 2.2);
+          float scan = 0.92 + 0.08 * sin(vWorldPos.y * 28.0 - uTime * 4.5);
+          float goldMix = smoothstep(-0.2, 0.85, N.y) * 0.55;
+          vec3 rimCol = mix(uRimColorA, uRimColorB, goldMix);
+          vec3 baseCol = mix(uCoreColor * 0.55, rimCol * 1.35, fresnel);
+          vec3 finalCol = mix(baseCol, vec3(1.0, 0.32, 0.24), uFlash * 0.75) * scan;
+          float alpha = clamp(0.11 + fresnel * 0.68 + uFlash * 0.2, 0.08, 0.85);
+          gl_FragColor = vec4(finalCol, alpha);
+        }
+      `,
     });
 
     this.scarfMat = new THREE.MeshStandardMaterial({
@@ -928,14 +981,53 @@ export class AvatarRig {
     if (slot === 0) {
       this.playerBadgeMat.color.set('#84cc16');
       this.playerBadgeMat.emissive.set('#22d3ee');
+      this.hologramMat.uniforms.uRimColorA.value.set('#22d3ee');
+      this.hologramMat.uniforms.uRimColorB.value.set('#a3e635');
     } else {
       this.playerBadgeMat.color.set('#f97316');
       this.playerBadgeMat.emissive.set('#e879f9');
+      this.hologramMat.uniforms.uRimColorA.value.set('#fb923c');
+      this.hologramMat.uniforms.uRimColorB.value.set('#f472b6');
     }
     this.playerBadgeMat.emissiveIntensity = 1.5;
-    this.collarBadgeRing.visible = true;
-    this.leftWristBadgeRing.visible = true;
-    this.rightWristBadgeRing.visible = true;
+    const showRings = !this.hologramMode;
+    this.collarBadgeRing.visible = showRings;
+    this.leftWristBadgeRing.visible = showRings;
+    this.rightWristBadgeRing.visible = showRings;
+  }
+
+  /**
+   * Transforms the avatar into a sleek, translucent Fresnel glass/hologram explorer
+   * (ideal for Rally Ball so incoming balls remain crystal clear right through the body).
+   */
+  public setHologramMode(enabled: boolean): void {
+    if (this.hologramMode === enabled) return;
+    this.hologramMode = enabled;
+
+    if (enabled) {
+      this.proceduralRoot.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (!this.savedMaterials.has(obj)) {
+            this.savedMaterials.set(obj, obj.material);
+          }
+          obj.material = this.hologramMat;
+        }
+      });
+      // Hide extra wrist/collar rings in hologram mode for a clean glass silhouette
+      this.collarBadgeRing.visible = false;
+      this.leftWristBadgeRing.visible = false;
+      this.rightWristBadgeRing.visible = false;
+    } else {
+      this.savedMaterials.forEach((origMat, mesh) => {
+        mesh.material = origMat;
+      });
+      this.savedMaterials.clear();
+      if (this.playerBadgeSlot !== null) {
+        this.collarBadgeRing.visible = true;
+        this.leftWristBadgeRing.visible = true;
+        this.rightWristBadgeRing.visible = true;
+      }
+    }
   }
 
   /**
@@ -943,6 +1035,18 @@ export class AvatarRig {
    */
   public setZeroGravity(enabled: boolean): void {
     this.zeroGravity = enabled;
+    if (!enabled) {
+      this.flightVel.set(0, 0, 0);
+      this.smoothFlightVel.set(0, 0, 0);
+    }
+  }
+
+  /**
+   * Sets current 3D Zero-G flight velocity so the avatar smoothly pitches and banks
+   * into the travel direction while floating in Raumknall.
+   */
+  public setFlightVelocity(vx: number, vy: number, vz: number): void {
+    this.flightVel.set(vx, vy, vz);
   }
 
   /**
@@ -1002,6 +1106,7 @@ export class AvatarRig {
     const lerpAlpha = Math.min(1, dt * 12);
     this.currentRoll += (this.targetRoll - this.currentRoll) * lerpAlpha;
     this.currentPitch += (this.targetPitch - this.currentPitch) * lerpAlpha;
+    this.smoothFlightVel.lerp(this.flightVel, Math.min(1, dt * 8));
 
     let wobbleZ = 0;
     let recoilX = 0;
@@ -1011,11 +1116,29 @@ export class AvatarRig {
       recoilX = -0.25 * t;
     }
 
+    let flightBankZ = 0;
+    let flightPitchX = 0;
+    if (this.zeroGravity) {
+      flightBankZ = Math.max(-0.36, Math.min(0.36, -this.smoothFlightVel.x * 0.14));
+      flightPitchX = Math.max(
+        -0.34,
+        Math.min(0.34, this.smoothFlightVel.z * 0.13 - this.smoothFlightVel.y * 0.09)
+      );
+    }
+
     this.group.rotation.set(
-      this.currentPitch + recoilX,
+      this.currentPitch + recoilX + flightPitchX,
       0,
-      this.currentRoll + wobbleZ
+      this.currentRoll + wobbleZ + flightBankZ
     );
+
+    if (this.hologramMode) {
+      this.hologramMat.uniforms.uTime.value = this.animTime;
+      this.hologramMat.uniforms.uFlash.value =
+        this.hitTimer > 0
+          ? Math.sin((this.hitTimer / 0.55) * Math.PI * 5) * 0.5 + 0.5
+          : 0;
+    }
 
     if (this.hitTimer > 0) {
       const flash = Math.sin((this.hitTimer / 0.55) * Math.PI * 5) * 0.5 + 0.5;
@@ -1082,13 +1205,30 @@ export class AvatarRig {
     const shY = hipY + (0.46 - (isZeroG ? 0.02 : duck * 0.09));
 
     if (isZeroG) {
-      // Weightless floating leg tuck with gentle alternating drift
-      const driftL = Math.sin(this.animTime * 2.1) * 0.05;
-      const driftR = Math.cos(this.animTime * 2.1) * 0.05;
-      this.pLKn.set(-stanceWidth * 1.08 + lean * 0.05, hipY - 0.26 + driftL * 0.5, -0.22);
-      this.pRKn.set(stanceWidth * 1.08 + lean * 0.05, hipY - 0.28 + driftR * 0.5, -0.18);
-      this.pLAk.set(-stanceWidth * 0.95 + lean * 0.04, hipY - 0.56 + driftL, 0.08);
-      this.pRAk.set(stanceWidth * 0.95 + lean * 0.04, hipY - 0.52 + driftR, 0.12);
+      // Relaxed astronaut/diver leg float gently tucked backward/downward with weightless flutter
+      const driftL = Math.sin(this.animTime * 2.2) * 0.065;
+      const driftR = Math.cos(this.animTime * 2.2) * 0.065;
+      const climbTuck = Math.max(-0.08, Math.min(0.14, this.smoothFlightVel.y * 0.05));
+      this.pLKn.set(
+        -stanceWidth * 1.1 + lean * 0.06,
+        hipY - 0.27 + driftL * 0.45 + climbTuck,
+        0.16 + driftL * 0.4
+      );
+      this.pRKn.set(
+        stanceWidth * 1.1 + lean * 0.06,
+        hipY - 0.29 + driftR * 0.45 + climbTuck,
+        0.2 + driftR * 0.4
+      );
+      this.pLAk.set(
+        -stanceWidth * 0.96 + lean * 0.04,
+        hipY - 0.55 + driftL + climbTuck * 1.3,
+        0.4 + driftL * 0.6
+      );
+      this.pRAk.set(
+        stanceWidth * 0.96 + lean * 0.04,
+        hipY - 0.51 + driftR + climbTuck * 1.3,
+        0.44 + driftR * 0.6
+      );
     } else {
       const ankleY = 0.08 + jump * 0.15;
       const kneeBendZ = -0.05 - stanceCrouch * 0.36 - jump * 0.24;
@@ -1305,7 +1445,15 @@ export class AvatarRig {
     this.applyProceduralPose(pose);
 
     const lms = pose.landmarks;
-    if (pose.demoMode || !pose.detected || lms.length < 29) {
+    if (!pose.detected || lms.length < 29) {
+      this.hasSmoothLimbs = false;
+      this.updateScarfRibbon(safeDt, pose.duckAmount);
+      return;
+    }
+
+    // In Demo Mode, keep procedural Zero-G / celebration poses, otherwise drive expressive
+    // fixed-bone FK arms toward the demo landmarks so 1000 Lecks & Rally Ball visibly reach!
+    if (pose.demoMode && (this.zeroGravity || this.celebrateTimer > 0)) {
       this.hasSmoothLimbs = false;
       this.updateScarfRibbon(safeDt, pose.duckAmount);
       return;
@@ -1379,6 +1527,7 @@ export class AvatarRig {
     // 3. Legs: use grounded procedural stance legs whenever in Zero-G, ducking, OR any lower-body landmark
     // has visibility < 0.55 (common on iPad/table cameras!). Otherwise use strict fixed-bone FK.
     const legsVisible =
+      !pose.demoMode &&
       !this.zeroGravity &&
       pose.stance !== 'ducking' &&
       Math.min(
@@ -1416,6 +1565,11 @@ export class AvatarRig {
   }
 
   public dispose(): void {
+    if (this.hologramMode) {
+      this.setHologramMode(false);
+    }
+    this.hologramMat.dispose();
+
     if (this.vrmAdapter) {
       this.group.remove(this.vrmAdapter.scene);
       this.vrmAdapter.dispose();

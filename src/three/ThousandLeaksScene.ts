@@ -19,7 +19,7 @@ import { poseEngine } from '../tracking/PoseEngine';
 import { soundEngine } from '../audio/SoundEngine';
 import { highlightEngine } from '../photos/HighlightEngine';
 
-type AttackerKind = 'fish' | 'crab' | 'shark' | 'swordfish';
+type AttackerKind = 'fish' | 'crab' | 'swordfish' | 'shark';
 type GlassWall = 'front' | 'left' | 'right';
 type LimbKey = 'head' | 'leftHand' | 'rightHand' | 'leftFoot' | 'rightFoot';
 
@@ -33,7 +33,6 @@ interface LeakSlot {
   /** Normalized body-space coordinates (-1..1 X, 0..1 Y) */
   bx: number;
   by: number;
-  /** Preferred creature types for this height/wall */
   allowCrab: boolean;
 }
 
@@ -46,13 +45,14 @@ interface LeakInstance {
   crackMesh: THREE.Mesh;
   outerRing: THREE.Mesh;
   outerRingMat: THREE.MeshBasicMaterial;
-  progressRing: THREE.Mesh;
-  progressRingMat: THREE.MeshBasicMaterial;
-  plugGlowMesh: THREE.Mesh;
-  plugGlowMat: THREE.MeshBasicMaterial;
-  plugProgress: number; // 0..1
-  isCovered: boolean;
-  coveredBy: LimbKey | null;
+  deflectRing: THREE.Mesh;
+  deflectRingMat: THREE.MeshBasicMaterial;
+  holdGlowMesh: THREE.Mesh;
+  holdGlowMat: THREE.MeshBasicMaterial;
+  isHeld: boolean;
+  holdGraceTimer: number;
+  demoPinned: boolean;
+  heldBy: LimbKey | 'torso' | null;
   age: number;
   sprayTimer: number;
   resolved: boolean;
@@ -64,17 +64,20 @@ interface SeaAttacker {
   isBoss: boolean;
   group: THREE.Group;
   tailPivot: THREE.Object3D;
+  jawPivot?: THREE.Object3D;
   clawLeft?: THREE.Object3D;
   clawRight?: THREE.Object3D;
-  state: 'approaching' | 'ramming' | 'lingering' | 'retreating';
-  targetSlot: LeakSlot;
+  telegraphRing?: THREE.Mesh;
+  state: 'circling' | 'approaching' | 'ramming' | 'lingering' | 'shocked' | 'retreating';
+  targetSlots: LeakSlot[];
   startPos: THREE.Vector3;
   impactPos: THREE.Vector3;
   retreatPos: THREE.Vector3;
   t: number;
   duration: number;
   swimPhase: number;
-  leakId: number | null;
+  circleAngle: number;
+  leakIds: number[];
 }
 
 interface WaterParticle {
@@ -97,6 +100,16 @@ interface AmbientBubble {
   scale: number;
 }
 
+interface SchoolFish {
+  angle: number;
+  radius: number;
+  y: number;
+  speed: number;
+  bobPhase: number;
+  scale: number;
+  centerZ: number;
+}
+
 interface KelpStrand {
   mesh: THREE.Mesh;
   baseRotZ: number;
@@ -106,202 +119,240 @@ interface KelpStrand {
 
 interface LeaksDifficultyConfig {
   waveDurations: [number, number, number];
-  waveTotalLeaks: [number, number, number];
-  waveMaxSimultaneous: [number, number, number];
-  spawnIntervalSec: [number, number, number];
+  waveSalvoCounts: [number, number, number];
   waterRisePerLeak: number;
-  plugDurationSec: number;
+  singleSealSec: number;
+  multiSealSec: number;
   snapRadius: number;
   medalThresholds: [number, number, number, number];
 }
 
 const LEAKS_TUNING: Record<TrackDifficulty, LeaksDifficultyConfig> = {
   basic: {
-    waveDurations: [26, 30, 34],
-    waveTotalLeaks: [6, 9, 12],
-    waveMaxSimultaneous: [2, 3, 4],
-    spawnIntervalSec: [3.2, 2.5, 2.0],
-    waterRisePerLeak: 0.022,
-    plugDurationSec: 0.52,
-    snapRadius: 0.36,
-    medalThresholds: [1100, 2200, 3400, 4800],
+    waveDurations: [28, 32, 36],
+    waveSalvoCounts: [3, 3, 3],
+    waterRisePerLeak: 0.017,
+    singleSealSec: 0.62,
+    multiSealSec: 0.42,
+    snapRadius: 0.38,
+    medalThresholds: [1200, 2400, 3800, 5400],
   },
   intermediate: {
-    waveDurations: [26, 30, 35],
-    waveTotalLeaks: [7, 11, 14],
-    waveMaxSimultaneous: [2, 4, 5],
-    spawnIntervalSec: [2.7, 2.1, 1.65],
-    waterRisePerLeak: 0.028,
-    plugDurationSec: 0.55,
-    snapRadius: 0.34,
-    medalThresholds: [1500, 2900, 4400, 6200],
+    waveDurations: [28, 32, 36],
+    waveSalvoCounts: [4, 4, 3],
+    waterRisePerLeak: 0.022,
+    singleSealSec: 0.65,
+    multiSealSec: 0.45,
+    snapRadius: 0.36,
+    medalThresholds: [1600, 3200, 4800, 6800],
   },
   advanced: {
-    waveDurations: [25, 29, 34],
-    waveTotalLeaks: [8, 12, 16],
-    waveMaxSimultaneous: [2, 4, 5],
-    spawnIntervalSec: [2.3, 1.75, 1.35],
-    waterRisePerLeak: 0.034,
-    plugDurationSec: 0.58,
-    snapRadius: 0.32,
-    medalThresholds: [1900, 3600, 5400, 7600],
+    waveDurations: [26, 30, 35],
+    waveSalvoCounts: [4, 4, 4],
+    waterRisePerLeak: 0.028,
+    singleSealSec: 0.68,
+    multiSealSec: 0.48,
+    snapRadius: 0.34,
+    medalThresholds: [2100, 4000, 6000, 8400],
   },
   endless: {
-    waveDurations: [26, 30, 34],
-    waveTotalLeaks: [7, 10, 14],
-    waveMaxSimultaneous: [2, 4, 5],
-    spawnIntervalSec: [2.6, 2.0, 1.55],
-    waterRisePerLeak: 0.029,
-    plugDurationSec: 0.55,
-    snapRadius: 0.34,
-    medalThresholds: [1600, 3200, 5200, 7800],
+    waveDurations: [28, 32, 36],
+    waveSalvoCounts: [3, 4, 3],
+    waterRisePerLeak: 0.023,
+    singleSealSec: 0.65,
+    multiSealSec: 0.45,
+    snapRadius: 0.36,
+    medalThresholds: [1800, 3600, 5600, 8200],
   },
 };
 
-// Glass Cube interior dimensions (Jules-Verne Nautilus Observation Chamber)
-const CUBE_HALF_W = 1.72;
-const CUBE_HEIGHT = 2.75;
+// Crystal-clear Jules-Verne Glass Cube interior dimensions
+const CUBE_HALF_W = 1.74;
+const CUBE_HEIGHT = 2.76;
 const CUBE_FRONT_Z = -1.38;
 const CUBE_BACK_Z = 1.38;
 
 const LEAK_SLOTS: LeakSlot[] = [
-  // Front upper center (Head / raised hands)
+  // 0: Front upper center (Head / raised hands)
   {
     id: 0,
     wall: 'front',
-    pos: new THREE.Vector3(0.0, 2.04, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(0.0, 2.02, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
     bx: 0.0,
-    by: 0.85,
+    by: 0.84,
     allowCrab: false,
   },
-  // Front upper left
+  // 1: Front upper left (Left Hand)
   {
     id: 1,
     wall: 'front',
-    pos: new THREE.Vector3(-0.92, 1.88, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(-0.92, 1.86, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
     bx: -0.52,
-    by: 0.78,
+    by: 0.76,
     allowCrab: false,
   },
-  // Front upper right
+  // 2: Front upper right (Right Hand)
   {
     id: 2,
     wall: 'front',
-    pos: new THREE.Vector3(0.92, 1.88, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(0.92, 1.86, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
     bx: 0.52,
-    by: 0.78,
+    by: 0.76,
     allowCrab: false,
   },
-  // Front mid left
+  // 3: Front mid left (Left Hand / Elbow)
   {
     id: 3,
     wall: 'front',
-    pos: new THREE.Vector3(-1.08, 1.34, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(-1.04, 1.32, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
-    bx: -0.62,
+    bx: -0.58,
     by: 0.54,
     allowCrab: true,
   },
-  // Front mid right
+  // 4: Front mid right (Right Hand / Elbow)
   {
     id: 4,
     wall: 'front',
-    pos: new THREE.Vector3(1.08, 1.34, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(1.04, 1.32, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
-    bx: 0.62,
+    bx: 0.58,
     by: 0.54,
     allowCrab: true,
   },
-  // Front lower left (foot / duck hand)
+  // 5: Front lower left (Left Foot / Knee)
   {
     id: 5,
     wall: 'front',
-    pos: new THREE.Vector3(-0.78, 0.62, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(-0.74, 0.62, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
-    bx: -0.44,
+    bx: -0.42,
     by: 0.22,
     allowCrab: true,
   },
-  // Front lower right (foot / duck hand)
+  // 6: Front lower right (Right Foot / Knee)
   {
     id: 6,
     wall: 'front',
-    pos: new THREE.Vector3(0.78, 0.62, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(0.74, 0.62, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
-    bx: 0.44,
+    bx: 0.42,
     by: 0.22,
     allowCrab: true,
   },
-  // Left glass wall mid
+  // 7: Left side glass mid (Left Hand reach)
   {
     id: 7,
     wall: 'left',
-    pos: new THREE.Vector3(-CUBE_HALF_W + 0.02, 1.44, -0.58),
+    pos: new THREE.Vector3(-CUBE_HALF_W + 0.025, 1.42, -0.58),
     normal: new THREE.Vector3(1, 0, 0),
-    bx: -0.84,
+    bx: -0.82,
     by: 0.58,
     allowCrab: true,
   },
-  // Right glass wall mid
+  // 8: Right side glass mid (Right Hand reach)
   {
     id: 8,
     wall: 'right',
-    pos: new THREE.Vector3(CUBE_HALF_W - 0.02, 1.44, -0.58),
+    pos: new THREE.Vector3(CUBE_HALF_W - 0.025, 1.42, -0.58),
     normal: new THREE.Vector3(-1, 0, 0),
-    bx: 0.84,
+    bx: 0.82,
     by: 0.58,
     allowCrab: true,
   },
-  // Front center low
+  // 9: Front center mid-torso (Torso / Head duck)
   {
     id: 9,
     wall: 'front',
-    pos: new THREE.Vector3(0.0, 0.82, CUBE_FRONT_Z + 0.02),
+    pos: new THREE.Vector3(0.0, 1.24, CUBE_FRONT_Z + 0.025),
     normal: new THREE.Vector3(0, 0, 1),
     bx: 0.0,
-    by: 0.30,
+    by: 0.50,
     allowCrab: true,
   },
 ];
 
-function createCausticsTexture(): THREE.CanvasTexture {
+// Iconic 5-point Twister patterns (Star, Cross, Spread) for Shark Boss & multi-salvos
+const TWISTER_PATTERNS_5: number[][] = [
+  [1, 2, 9, 5, 6], // Top-Left, Top-Right, Center, Bottom-Left, Bottom-Right!
+  [0, 3, 4, 5, 6], // Head, Mid-Left, Mid-Right, Bottom-Left, Bottom-Right!
+];
+
+function createTropicalSandCausticsTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#063754';
+    // Warm sunlit tropical lagoon sand base
+    ctx.fillStyle = '#c8b282';
     ctx.fillRect(0, 0, 256, 256);
 
-    // Layered luminous caustic cells
-    for (let i = 0; i < 42; i++) {
-      const x = ((i * 67) % 256);
-      const y = ((i * 113) % 256);
-      const r = 18 + (i % 5) * 10;
+    // Subtle aqua tint & sand ripples
+    const tint = ctx.createLinearGradient(0, 0, 256, 256);
+    tint.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+    tint.addColorStop(0.5, 'rgba(34, 211, 238, 0.16)');
+    tint.addColorStop(1, 'rgba(14, 165, 233, 0.26)');
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Dancing golden-aqua caustic light cells
+    for (let i = 0; i < 46; i++) {
+      const x = (i * 71) % 256;
+      const y = (i * 119) % 256;
+      const r = 18 + (i % 5) * 11;
       const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
-      grad.addColorStop(0, 'rgba(125, 249, 255, 0.38)');
-      grad.addColorStop(0.55, 'rgba(56, 189, 248, 0.14)');
-      grad.addColorStop(1, 'rgba(6, 55, 84, 0)');
+      grad.addColorStop(0, 'rgba(254, 249, 195, 0.56)');
+      grad.addColorStop(0.45, 'rgba(125, 249, 255, 0.34)');
+      grad.addColorStop(1, 'rgba(125, 249, 255, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Crisp bright caustic web lines
-    ctx.strokeStyle = 'rgba(186, 248, 255, 0.34)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 16; i++) {
+    ctx.strokeStyle = 'rgba(255, 253, 224, 0.45)';
+    ctx.lineWidth = 2.2;
+    for (let i = 0; i < 14; i++) {
       ctx.beginPath();
-      const sy = (i / 16) * 256;
+      const sy = (i / 14) * 256;
       ctx.moveTo(0, sy);
       for (let x = 0; x <= 256; x += 32) {
         ctx.lineTo(x, sy + Math.sin(x * 0.05 + i) * 14);
       }
       ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 5);
+  return tex;
+}
+
+function createWaterCausticsTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 40; i++) {
+      const x = (i * 67) % 256;
+      const y = (i * 109) % 256;
+      const r = 20 + (i % 4) * 12;
+      const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+      grad.addColorStop(0, 'rgba(224, 249, 255, 0.55)');
+      grad.addColorStop(0.55, 'rgba(103, 232, 249, 0.24)');
+      grad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -317,11 +368,10 @@ function createFloorGrateTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#182430';
+    ctx.fillStyle = '#243b4d';
     ctx.fillRect(0, 0, 256, 256);
 
-    // Metallic grate bars
-    ctx.strokeStyle = '#334659';
+    ctx.strokeStyle = '#47667d';
     ctx.lineWidth = 6;
     for (let i = 0; i <= 256; i += 32) {
       ctx.beginPath();
@@ -334,18 +384,17 @@ function createFloorGrateTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
 
-    // Diamond grip studs + brass rivets at intersections
     for (let y = 16; y < 256; y += 32) {
       for (let x = 16; x < 256; x += 32) {
-        ctx.fillStyle = '#0c1824';
+        ctx.fillStyle = '#142636';
         ctx.fillRect(x - 9, y - 9, 18, 18);
       }
     }
-    ctx.fillStyle = '#b8863b';
+    ctx.fillStyle = '#d9a441';
     for (let y = 0; y <= 256; y += 64) {
       for (let x = 0; x <= 256; x += 64) {
         ctx.beginPath();
-        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.arc(x, y, 5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -367,24 +416,22 @@ function createCrackTexture(): THREE.CanvasTexture {
     const cx = 128;
     const cy = 128;
 
-    // Glowing impact core
-    const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, 85);
-    core.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-    core.addColorStop(0.22, 'rgba(125, 249, 255, 0.85)');
-    core.addColorStop(0.55, 'rgba(56, 189, 248, 0.28)');
+    const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, 88);
+    core.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+    core.addColorStop(0.24, 'rgba(186, 248, 255, 0.88)');
+    core.addColorStop(0.55, 'rgba(56, 189, 248, 0.30)');
     core.addColorStop(1, 'rgba(56, 189, 248, 0)');
     ctx.fillStyle = core;
     ctx.beginPath();
-    ctx.arc(cx, cy, 85, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 88, 0, Math.PI * 2);
     ctx.fill();
 
-    // Jagged radial spiderweb fracture lines
-    ctx.strokeStyle = 'rgba(232, 252, 255, 0.95)';
+    ctx.strokeStyle = 'rgba(240, 253, 255, 0.96)';
     ctx.lineCap = 'round';
-    const rays = 11;
+    const rays = 12;
     for (let i = 0; i < rays; i++) {
-      const baseAngle = (i / rays) * Math.PI * 2 + (i % 2) * 0.14;
-      ctx.lineWidth = i % 2 === 0 ? 3.2 : 2.0;
+      const baseAngle = (i / rays) * Math.PI * 2 + (i % 2) * 0.13;
+      ctx.lineWidth = i % 2 === 0 ? 3.5 : 2.1;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       let r = 0;
@@ -397,9 +444,8 @@ function createCrackTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
 
-    // Concentric fracture rings
-    ctx.strokeStyle = 'rgba(186, 248, 255, 0.62)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(224, 249, 255, 0.68)';
+    ctx.lineWidth = 1.7;
     for (const rad of [28, 56, 86]) {
       ctx.beginPath();
       for (let k = 0; k <= 16; k++) {
@@ -413,8 +459,7 @@ function createCrackTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  return tex;
+  return new THREE.CanvasTexture(canvas);
 }
 
 function createGaugeTexture(): THREE.CanvasTexture {
@@ -423,15 +468,14 @@ function createGaugeTexture(): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#fef3c7';
+    ctx.fillStyle = '#fef9c3';
     ctx.beginPath();
     ctx.arc(64, 64, 58, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#78350f';
+    ctx.strokeStyle = '#92400e';
     ctx.lineWidth = 6;
     ctx.stroke();
 
-    // Tick marks
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       ctx.strokeStyle = i >= 9 ? '#dc2626' : '#1e293b';
@@ -441,7 +485,6 @@ function createGaugeTexture(): THREE.CanvasTexture {
       ctx.lineTo(64 + Math.cos(a) * 52, 64 + Math.sin(a) * 52);
       ctx.stroke();
     }
-    // Needle
     ctx.strokeStyle = '#dc2626';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -457,10 +500,30 @@ function createGaugeTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
+function createOceanSkyDomeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Bright sunlit tropical coral lagoon vertical gradient (bright turquoise zenith -> azure -> rich reef blue)
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, '#aef6ff'); // Sunlit surface shimmer
+    grad.addColorStop(0.24, '#38d3f2'); // Bright tropical turquoise
+    grad.addColorStop(0.52, '#0ea5d9'); // Vibrant sunlit azure
+    grad.addColorStop(0.78, '#0b6fa4'); // Clear lagoon blue
+    grad.addColorStop(1.0, '#094b78'); // Reef floor horizon
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 32, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
- * 1000 Lecks — Jules-Verne Underwater Observation Glass Cube Mini-Game.
- * Plug pressurized leaks with Head, Hands & Feet across 3 escalating waves
- * (Fish, Crabs, and Shark/Swordfish Bosses) before the chamber floods!
+ * 1000 Lecks — Authentic Kinect Adventures! "20,000 Leaks" Twister Multi-Plug
+ * & Bright Tropical Coral Lagoon Edition.
  */
 export class ThousandLeaksScene implements MiniGameScene {
   public readonly discipline: PlayableDisciplineId = '20000-leaks';
@@ -487,15 +550,21 @@ export class ThousandLeaksScene implements MiniGameScene {
   private sharedTextures: THREE.Texture[] = [];
 
   // Environment references
-  private causticsTex!: THREE.CanvasTexture;
+  private sandCausticsTex!: THREE.CanvasTexture;
+  private waterCausticsTex!: THREE.CanvasTexture;
   private floorTex!: THREE.CanvasTexture;
   private crackTex!: THREE.CanvasTexture;
   private gaugeTex!: THREE.CanvasTexture;
+  private oceanSkyTex!: THREE.CanvasTexture;
+
   private sunbeams: THREE.Mesh[] = [];
   private kelpStrands: KelpStrand[] = [];
   private gaugeGlowMats: THREE.MeshStandardMaterial[] = [];
+  private treasureGlowLight!: THREE.PointLight;
   private bubbleInstances!: THREE.InstancedMesh;
   private ambientBubbles: AmbientBubble[] = [];
+  private schoolFishInstances!: THREE.InstancedMesh;
+  private schoolFish: SchoolFish[] = [];
   private readonly dummy = new THREE.Object3D();
 
   // Rising interior water
@@ -505,8 +574,12 @@ export class ThousandLeaksScene implements MiniGameScene {
   private waterFoamRing!: THREE.Mesh;
   private waterLevel = 0.04; // 0..1
 
-  // Projected 5-point limb markers on glass plane for crisp player feedback
-  private limbMarkers = new Map<LimbKey, THREE.Mesh>();
+  // Golden central Pressure-Seal Ring (appears when ALL active leaks are held simultaneously!)
+  private sealRingGroup!: THREE.Group;
+  private sealOuterRing!: THREE.Mesh;
+  private sealFillDisc!: THREE.Mesh;
+  private sealFillMat!: THREE.MeshBasicMaterial;
+  private salvoSealProgress = 0; // 0..1
 
   // Gameplay entities
   private leaks: LeakInstance[] = [];
@@ -518,12 +591,13 @@ export class ThousandLeaksScene implements MiniGameScene {
   private dropGeo!: THREE.SphereGeometry;
   private sparkGeo!: THREE.OctahedronGeometry;
   private dropMat!: THREE.MeshBasicMaterial;
+  private deflectMat!: THREE.MeshBasicMaterial;
   private sparkMatCyan!: THREE.MeshBasicMaterial;
   private sparkMatGold!: THREE.MeshBasicMaterial;
   private sparkMatLime!: THREE.MeshBasicMaterial;
   private crackGeo!: THREE.PlaneGeometry;
 
-  // Wave & Run State
+  // Wave & Salvo State
   private rafId = 0;
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
@@ -540,12 +614,13 @@ export class ThousandLeaksScene implements MiniGameScene {
   private lastCountdownInt = 4;
 
   private wave = 1; // 1, 2, 3 (or higher in endless)
-  private waveTimeRemaining = 26;
-  private waveLeaksSpawned = 0;
-  private waveLeaksPlugged = 0;
-  private waveTargetLeaks = 6;
+  private waveTimeRemaining = 28;
+  private waveSalvosSpawned = 0;
+  private waveTargetSalvos = 3;
+  private waveSalvosCleared = 0;
   private waveTransitionTimer = 0;
-  private spawnCooldown = 1.1;
+  private salvoCooldown = 0.9;
+  private twisterPhotoTakenThisSalvo = false;
 
   private score = 0;
   private coins = 0;
@@ -565,19 +640,15 @@ export class ThousandLeaksScene implements MiniGameScene {
   private callouts: { id: number; text: string; color: string; ttl: number }[] = [];
   private calloutCounter = 1;
 
-  // Demo-mode intuitive mouse & keyboard helpers
+  // Demo-mode intuitive mouse & keyboard helpers (click or Space/Enter/1-5 pins a leak!)
   private demoPointerActive = false;
   private demoPointerBx = 0;
   private demoPointerBy = 0.55;
-  private demoMouseDown = false;
-  private demoSnapLeakIndex: number | null = null;
-  private demoSnapTimer = 0;
 
-  // Bound listeners for clean disposal
+  // Bound listeners
   private handleResizeBound: () => void;
   private handlePointerMoveBound: (e: PointerEvent) => void;
   private handlePointerDownBound: (e: PointerEvent) => void;
-  private handlePointerUpBound: () => void;
   private handleKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(options: MiniGameSceneOptions) {
@@ -601,38 +672,34 @@ export class ThousandLeaksScene implements MiniGameScene {
     });
     const maxDpr = this.isSplitscreen ? 1.25 : 1.75;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
-    this.renderer.setSize(width, height);
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.renderer.setSize(width, height, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.22;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
 
-    // Scene & Deep-Sea Atmosphere
+    // Bright Sunlit Tropical Coral Lagoon Scene
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x052c49);
-    this.scene.fog = new THREE.FogExp2(0x063556, 0.028);
+    this.scene.background = new THREE.Color(0x0ea5d9);
+    this.scene.fog = new THREE.FogExp2(0x107da8, 0.018);
 
     // Camera
     const fov = this.isSplitscreen ? 60 : 54;
-    this.camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 90);
-    this.camera.position.set(0, 1.56, 3.32);
+    this.camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 100);
+    this.camera.position.set(0, 1.56, 3.34);
     this.camera.lookAt(0, 1.18, -0.9);
 
-    // Shared textures & particle assets
     this.initSharedAssets();
-
-    // Lighting
     this.buildLighting();
-
-    // World: Ocean, Sunbeams, Coral Reef, Sunken Shipwreck, Bubbles
-    this.buildUnderwaterWorld();
-
-    // Jules-Verne Brass & Glass Observation Cube + Rising Water
+    this.buildTropicalLagoonWorld();
     this.buildObservationCube();
     this.buildRisingWater();
-    this.buildLimbMarkers();
+    this.buildPressureSealIndicator();
 
     // Player Avatar standing inside the observation chamber
     this.avatarAnchor = new THREE.Group();
@@ -651,20 +718,16 @@ export class ThousandLeaksScene implements MiniGameScene {
     // Initialize Wave 1
     this.setupWave(1, false);
 
-    // Events
+    // Event listeners
     this.handleResizeBound = () => this.onResize();
     this.handlePointerMoveBound = (e: PointerEvent) => this.onPointerMove(e);
     this.handlePointerDownBound = (e: PointerEvent) => this.onPointerDown(e);
-    this.handlePointerUpBound = () => {
-      this.demoMouseDown = false;
-    };
     this.handleKeyDownBound = (e: KeyboardEvent) => this.onKeyDown(e);
 
     window.addEventListener('resize', this.handleResizeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMoveBound);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDownBound);
-    window.addEventListener('pointerup', this.handlePointerUpBound);
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.onResize());
@@ -699,7 +762,6 @@ export class ThousandLeaksScene implements MiniGameScene {
     window.removeEventListener('keydown', this.handleKeyDownBound);
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMoveBound);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDownBound);
-    window.removeEventListener('pointerup', this.handlePointerUpBound);
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
@@ -710,13 +772,17 @@ export class ThousandLeaksScene implements MiniGameScene {
       soundEngine.stopMusic();
     }
 
-    // Remove active leaks, attackers, particles
     for (const leak of this.leaks) {
       this.disposeLeakVisuals(leak);
     }
     this.leaks = [];
 
     for (const attacker of this.attackers) {
+      if (attacker.telegraphRing) {
+        this.scene.remove(attacker.telegraphRing);
+        attacker.telegraphRing.geometry.dispose();
+        (attacker.telegraphRing.material as THREE.Material).dispose();
+      }
       this.disposeObjectTree(attacker.group);
       this.scene.remove(attacker.group);
     }
@@ -731,7 +797,6 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.avatarAnchor.remove(this.avatar.group);
     this.scene.remove(this.avatarAnchor);
 
-    // Dispose all scene meshes/geometries/materials
     this.disposeObjectTree(this.scene);
 
     for (const g of this.sharedGeos) g.dispose();
@@ -779,96 +844,108 @@ export class ThousandLeaksScene implements MiniGameScene {
   }
 
   private initSharedAssets(): void {
-    this.causticsTex = this.trackTex(createCausticsTexture());
+    this.sandCausticsTex = this.trackTex(createTropicalSandCausticsTexture());
+    this.waterCausticsTex = this.trackTex(createWaterCausticsTexture());
     this.floorTex = this.trackTex(createFloorGrateTexture());
     this.crackTex = this.trackTex(createCrackTexture());
     this.gaugeTex = this.trackTex(createGaugeTexture());
+    this.oceanSkyTex = this.trackTex(createOceanSkyDomeTexture());
 
-    this.dropGeo = this.trackGeo(new THREE.SphereGeometry(0.036, 7, 6));
-    this.sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.055, 0));
+    this.dropGeo = this.trackGeo(new THREE.SphereGeometry(0.038, 7, 6));
+    this.sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.06, 0));
     this.crackGeo = this.trackGeo(new THREE.PlaneGeometry(0.68, 0.68));
 
     this.dropMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0xa5f3fc,
+        color: 0xe0f9ff,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
+      })
+    );
+    this.deflectMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x86efac,
+        transparent: true,
+        opacity: 0.9,
       })
     );
     this.sparkMatCyan = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 })
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.96 })
     );
     this.sparkMatGold = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95 })
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.98 })
     );
     this.sparkMatLime = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x84cc16, transparent: true, opacity: 0.95 })
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.96 })
     );
   }
 
   private buildLighting(): void {
-    const hemi = new THREE.HemisphereLight(0x7dd3fc, 0x0a2540, 1.35);
+    // Bright sunlit tropical lagoon hemisphere lighting
+    const hemi = new THREE.HemisphereLight(0xbaf6ff, 0x2a7a96, 1.85);
     this.scene.add(hemi);
 
-    const sunDown = new THREE.DirectionalLight(0xbae6fd, 1.9);
-    sunDown.position.set(4, 14, 5);
+    // Golden sunlight piercing from ocean surface above
+    const sunDown = new THREE.DirectionalLight(0xfffbeb, 2.35);
+    sunDown.position.set(5, 16, 4);
     this.scene.add(sunDown);
 
-    // Warm Nautilus interior brass lamp glow
-    const cabinLight = new THREE.PointLight(0xfbbf24, 1.45, 7.5, 1.6);
-    cabinLight.position.set(0, 2.45, 0.4);
+    // Warm Nautilus brass cabin lamp
+    const cabinLight = new THREE.PointLight(0xfde68a, 1.5, 8.5, 1.5);
+    cabinLight.position.set(0, 2.48, 0.45);
     this.scene.add(cabinLight);
 
-    // Turquoise ocean bounce from front
-    const oceanRim = new THREE.PointLight(0x22d3ee, 1.7, 14, 1.4);
-    oceanRim.position.set(0, 1.6, -3.5);
-    this.scene.add(oceanRim);
+    // Bright turquoise lagoon bounce from front
+    const lagoonBounce = new THREE.PointLight(0x38e8ff, 1.85, 16, 1.3);
+    lagoonBounce.position.set(0, 1.7, -3.8);
+    this.scene.add(lagoonBounce);
   }
 
-  private buildUnderwaterWorld(): void {
-    // 1. Ocean Sky Dome with luminous turquoise zenith fading to abyssal navy
-    const domeGeo = this.trackGeo(new THREE.SphereGeometry(52, 24, 16));
+  private buildTropicalLagoonWorld(): void {
+    // 1. Bright Tropical Azure-Turquoise Ocean Dome
+    const domeGeo = this.trackGeo(new THREE.SphereGeometry(56, 24, 18));
     const domeMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0x074166,
+        map: this.oceanSkyTex,
         side: THREE.BackSide,
       })
     );
-    const dome = new THREE.Mesh(domeGeo, domeMat);
-    this.scene.add(dome);
+    this.scene.add(new THREE.Mesh(domeGeo, domeMat));
 
-    // Bright surface disc high above
-    const surfaceDiscGeo = this.trackGeo(new THREE.CircleGeometry(24, 24));
+    // Bright Sunlit Surface Shimmer overhead
+    const surfaceDiscGeo = this.trackGeo(new THREE.CircleGeometry(28, 28));
     const surfaceDiscMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0x67e8f9,
+        color: 0xe0faff,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.52,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     const surfaceDisc = new THREE.Mesh(surfaceDiscGeo, surfaceDiscMat);
     surfaceDisc.rotation.x = Math.PI / 2;
-    surfaceDisc.position.set(0, 22, -8);
+    surfaceDisc.position.set(0, 21, -8);
     this.scene.add(surfaceDisc);
 
-    // 2. Descending Animated Sunbeams (God Rays)
-    const rayGeo = this.trackGeo(new THREE.CylinderGeometry(0.45, 2.4, 22, 12, 1, true));
+    // 2. Dancing Golden-Aqua Sunbeams (God Rays)
+    const rayGeo = this.trackGeo(new THREE.CylinderGeometry(0.55, 2.7, 23, 12, 1, true));
     const rayPositions: [number, number, number, number][] = [
-      [-6.5, 9.5, -9.0, 0.14],
-      [-2.4, 10.0, -7.5, 0.08],
-      [1.8, 10.2, -8.5, -0.06],
-      [6.2, 9.6, -10.0, -0.15],
-      [-4.2, 9.8, -14.5, 0.1],
-      [4.5, 9.4, -15.5, -0.12],
+      [-7.0, 9.5, -8.5, 0.16],
+      [-2.6, 10.0, -7.2, 0.08],
+      [1.8, 10.2, -8.0, -0.06],
+      [6.4, 9.6, -9.5, -0.15],
+      [-4.2, 9.8, -14.0, 0.11],
+      [4.8, 9.4, -14.8, -0.12],
+      [0.0, 10.5, -12.0, 0.02],
     ];
-    for (const [rx, ry, rz, rotZ] of rayPositions) {
+    for (let i = 0; i < rayPositions.length; i++) {
+      const [rx, ry, rz, rotZ] = rayPositions[i];
       const rayMat = this.trackMat(
         new THREE.MeshBasicMaterial({
-          color: 0x7dd3fc,
+          color: i % 2 === 0 ? 0xfef9c3 : 0x99f6ff,
           transparent: true,
-          opacity: 0.09,
+          opacity: 0.13,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -881,8 +958,8 @@ export class ThousandLeaksScene implements MiniGameScene {
       this.sunbeams.push(ray);
     }
 
-    // 3. Sandy Seabed with scrolling light caustics
-    const seabedGeo = this.trackGeo(new THREE.PlaneGeometry(76, 76, 28, 28));
+    // 3. Sunlit Golden Sandy Seabed with Scrolling Caustics
+    const seabedGeo = this.trackGeo(new THREE.PlaneGeometry(84, 84, 28, 28));
     seabedGeo.rotateX(-Math.PI / 2);
     const posAttr = seabedGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
@@ -890,51 +967,52 @@ export class ThousandLeaksScene implements MiniGameScene {
       const z = posAttr.getZ(i);
       const dist = Math.hypot(x, z);
       const undulation =
-        Math.sin(x * 0.22) * Math.cos(z * 0.18) * 0.65 +
-        Math.max(0, (dist - 5) * 0.06);
+        Math.sin(x * 0.22) * Math.cos(z * 0.18) * 0.62 +
+        Math.max(0, (dist - 5.5) * 0.055);
       posAttr.setY(i, -1.35 + undulation);
     }
     seabedGeo.computeVertexNormals();
     const seabedMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x2b7a94,
-        map: this.causticsTex,
-        roughness: 0.88,
-        metalness: 0.05,
+        color: 0xe6d3a3,
+        map: this.sandCausticsTex,
+        roughness: 0.82,
+        metalness: 0.04,
       })
     );
-    const seabed = new THREE.Mesh(seabedGeo, seabedMat);
-    this.scene.add(seabed);
+    this.scene.add(new THREE.Mesh(seabedGeo, seabedMat));
 
-    // 4. Colorful Coral Reef Clusters & Swaying Kelp
+    // 4. Vivid Tropical Coral Reefs & Swaying Kelp
     this.buildCoralReefs();
 
-    // 5. Moody Sunken Shipwreck Silhouette in the distance
-    this.buildSunkenShipwreck();
+    // 5. Sunken Wooden Galleon & Glowing Treasure Chest
+    this.buildSunkenGalleonAndTreasure();
 
-    // 6. Floating Plankton & Rising Bubbles (InstancedMesh)
-    const bubbleCount = this.isSplitscreen ? 85 : 140;
+    // 6. Colorful Tropical Background Fish Schools (InstancedMesh)
+    this.buildFishSchools();
+
+    // 7. Rising Shimmering Bubbles (InstancedMesh)
+    const bubbleCount = this.isSplitscreen ? 85 : 145;
     const bGeo = this.trackGeo(new THREE.SphereGeometry(0.055, 7, 6));
     const bMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0xbae6fd,
+        color: 0xe0faff,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.65,
       })
     );
     this.bubbleInstances = new THREE.InstancedMesh(bGeo, bMat, bubbleCount);
     for (let i = 0; i < bubbleCount; i++) {
       const angle = (i / bubbleCount) * Math.PI * 2 + Math.random() * 0.5;
-      const radius = 3.2 + Math.random() * 14;
-      const b: AmbientBubble = {
+      const radius = 3.1 + Math.random() * 14;
+      this.ambientBubbles.push({
         x: Math.cos(angle) * radius,
         y: -1.0 + Math.random() * 11,
         z: -2.2 - Math.abs(Math.sin(angle) * radius),
-        speed: 0.45 + Math.random() * 0.9,
+        speed: 0.48 + Math.random() * 0.92,
         wobblePhase: Math.random() * Math.PI * 2,
         scale: 0.45 + Math.random() * 1.15,
-      };
-      this.ambientBubbles.push(b);
+      });
     }
     this.scene.add(this.bubbleInstances);
   }
@@ -942,48 +1020,48 @@ export class ThousandLeaksScene implements MiniGameScene {
   private buildCoralReefs(): void {
     const rockMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1e4d63,
-        roughness: 0.9,
+        color: 0x3b7a8c,
+        roughness: 0.85,
         flatShading: true,
       })
     );
-    const coralPalette = [0xf43f5e, 0xf97316, 0xa855f7, 0x14b8a6, 0xfacc15];
+    const coralPalette = [0xf43f5e, 0xfb923c, 0xc084fc, 0x2dd4bf, 0xfacc15, 0xf472b6];
     const coralMats = coralPalette.map((hex) =>
       this.trackMat(
         new THREE.MeshStandardMaterial({
           color: hex,
           emissive: hex,
-          emissiveIntensity: 0.22,
-          roughness: 0.55,
+          emissiveIntensity: 0.28,
+          roughness: 0.48,
           flatShading: true,
         })
       )
     );
     const kelpMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x10b981,
-        emissive: 0x065f46,
-        emissiveIntensity: 0.25,
-        roughness: 0.7,
+        color: 0x22c55e,
+        emissive: 0x15803d,
+        emissiveIntensity: 0.26,
+        roughness: 0.62,
         side: THREE.DoubleSide,
       })
     );
 
-    const rockGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.1, 1));
-    const branchGeo = this.trackGeo(new THREE.CylinderGeometry(0.06, 0.14, 0.95, 6));
-    const anemoneGeo = this.trackGeo(new THREE.SphereGeometry(0.28, 8, 6));
-    const kelpGeo = this.trackGeo(new THREE.PlaneGeometry(0.28, 2.4, 1, 5));
-    kelpGeo.translate(0, 1.2, 0);
+    const rockGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.15, 1));
+    const branchGeo = this.trackGeo(new THREE.CylinderGeometry(0.065, 0.15, 1.0, 6));
+    const anemoneGeo = this.trackGeo(new THREE.SphereGeometry(0.3, 8, 6));
+    const kelpGeo = this.trackGeo(new THREE.PlaneGeometry(0.3, 2.6, 1, 5));
+    kelpGeo.translate(0, 1.3, 0);
 
     const reefCoords: [number, number, number, number][] = [
-      [-4.8, -1.1, -4.6, 1.15],
-      [5.0, -1.1, -4.8, 1.25],
-      [-7.2, -0.9, -8.5, 1.6],
-      [7.4, -0.9, -9.2, 1.55],
-      [-2.8, -1.2, -9.8, 1.1],
-      [3.2, -1.2, -10.5, 1.2],
-      [-6.0, -1.0, -2.0, 0.95],
-      [6.1, -1.0, -2.2, 0.95],
+      [-4.6, -1.1, -4.4, 1.2],
+      [4.8, -1.1, -4.6, 1.28],
+      [-7.4, -0.9, -8.4, 1.65],
+      [7.6, -0.9, -9.0, 1.58],
+      [-2.8, -1.2, -9.6, 1.15],
+      [3.4, -1.2, -10.2, 1.2],
+      [-5.9, -1.0, -1.9, 0.98],
+      [6.0, -1.0, -2.1, 0.98],
     ];
 
     reefCoords.forEach(([x, y, z, scale], idx) => {
@@ -994,37 +1072,35 @@ export class ThousandLeaksScene implements MiniGameScene {
       rock.scale.set(scale * 1.35, scale * 0.72, scale * 1.1);
       cluster.add(rock);
 
-      // 3-4 vibrant coral branches per mound
-      for (let b = 0; b < 4; b++) {
+      for (let b = 0; b < 5; b++) {
         const cMat = coralMats[(idx + b) % coralMats.length];
         const branch = new THREE.Mesh(branchGeo, cMat);
-        const a = (b / 4) * Math.PI * 2 + idx * 0.7;
-        branch.position.set(Math.cos(a) * 0.45 * scale, 0.52 * scale, Math.sin(a) * 0.45 * scale);
-        branch.rotation.z = (b % 2 === 0 ? 1 : -1) * (0.22 + (b * 0.08));
+        const a = (b / 5) * Math.PI * 2 + idx * 0.7;
+        branch.position.set(Math.cos(a) * 0.48 * scale, 0.54 * scale, Math.sin(a) * 0.48 * scale);
+        branch.rotation.z = (b % 2 === 0 ? 1 : -1) * (0.22 + b * 0.07);
         branch.rotation.x = Math.cos(a) * 0.18;
-        branch.scale.setScalar(0.75 + (b % 3) * 0.22);
+        branch.scale.setScalar(0.78 + (b % 3) * 0.22);
         cluster.add(branch);
 
         const cap = new THREE.Mesh(anemoneGeo, cMat);
         cap.position.set(
-          branch.position.x + Math.sin(-branch.rotation.z) * 0.42,
-          branch.position.y + 0.48,
+          branch.position.x + Math.sin(-branch.rotation.z) * 0.44,
+          branch.position.y + 0.5,
           branch.position.z
         );
-        cap.scale.set(1.0, 0.6, 1.0);
+        cap.scale.set(1.05, 0.62, 1.05);
         cluster.add(cap);
       }
 
-      // Swaying kelp strand
       for (let k = 0; k < 2; k++) {
         const kelp = new THREE.Mesh(kelpGeo, kelpMat);
-        kelp.position.set((k === 0 ? -0.7 : 0.75) * scale, 0.1, (k === 0 ? 0.3 : -0.35) * scale);
-        kelp.scale.set(1, 0.8 + ((idx + k) % 3) * 0.32, 1);
+        kelp.position.set((k === 0 ? -0.72 : 0.76) * scale, 0.1, (k === 0 ? 0.3 : -0.35) * scale);
+        kelp.scale.set(1, 0.85 + ((idx + k) % 3) * 0.34, 1);
         kelp.rotation.y = idx + k * 1.4;
         cluster.add(kelp);
         this.kelpStrands.push({
           mesh: kelp,
-          baseRotZ: (k === 0 ? 0.06 : -0.06),
+          baseRotZ: k === 0 ? 0.06 : -0.06,
           phase: idx * 1.3 + k * 2.1,
           speed: 1.4 + (idx % 3) * 0.3,
         });
@@ -1034,51 +1110,53 @@ export class ThousandLeaksScene implements MiniGameScene {
     });
   }
 
-  private buildSunkenShipwreck(): void {
+  private buildSunkenGalleonAndTreasure(): void {
+    // 1. Sunken Wooden Galleon on left reef horizon
     const wreck = new THREE.Group();
-    wreck.position.set(-5.8, -0.5, -18.5);
-    wreck.rotation.y = 0.48;
+    wreck.position.set(-6.4, -0.5, -16.8);
+    wreck.rotation.y = 0.52;
     wreck.rotation.z = -0.14;
 
     const hullMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x0b2538,
-        roughness: 0.95,
+        color: 0x5c3c24,
+        roughness: 0.9,
         flatShading: true,
       })
     );
+    const trimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb47b34,
+        roughness: 0.6,
+        metalness: 0.35,
+      })
+    );
 
-    // Broken hull body
-    const hull = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.5, 2.2, 2.8)), hullMat);
-    hull.position.set(0, 0.8, 0);
+    const hull = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.5, 2.3, 2.8)), hullMat);
+    hull.position.set(0, 0.85, 0);
     wreck.add(hull);
 
-    // Tapered bow
     const bow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.75, 3.8, 5)), hullMat);
     bow.rotation.z = -Math.PI / 2;
-    bow.position.set(5.9, 1.0, 0);
+    bow.position.set(5.9, 1.05, 0);
     wreck.add(bow);
 
-    // Tilted main mast & yardarm
-    const mast = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 8.8, 8)), hullMat);
-    mast.position.set(-0.6, 5.2, 0);
+    const mast = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 8.6, 8)), hullMat);
+    mast.position.set(-0.6, 5.1, 0);
     mast.rotation.z = 0.16;
     wreck.add(mast);
 
-    const yard = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 4.6, 6)), hullMat);
+    const yard = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 4.8, 6)), hullMat);
     yard.rotation.z = Math.PI / 2 + 0.22;
-    yard.position.set(-1.1, 7.2, 0);
+    yard.position.set(-1.1, 7.1, 0);
     wreck.add(yard);
 
-    // Broken stern mast
-    const mast2 = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 4.8, 7)), hullMat);
-    mast2.position.set(-3.1, 3.4, 0);
-    mast2.rotation.z = -0.24;
-    wreck.add(mast2);
+    const sternDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 1.1, 2.9)), trimMat);
+    sternDeck.position.set(-3.1, 2.35, 0);
+    wreck.add(sternDeck);
 
-    // Subtle glowing porthole lanterns on the wreck
     const portMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72 })
     );
     const portGeo = this.trackGeo(new THREE.CircleGeometry(0.24, 10));
     for (let i = -2; i <= 2; i++) {
@@ -1086,8 +1164,87 @@ export class ThousandLeaksScene implements MiniGameScene {
       p.position.set(i * 1.45, 1.15, 1.42);
       wreck.add(p);
     }
-
     this.scene.add(wreck);
+
+    // 2. Glowing Sunken Treasure Chest on right sandy seabed!
+    const chest = new THREE.Group();
+    chest.position.set(4.1, -1.05, -7.2);
+    chest.rotation.y = -0.58;
+
+    const chestBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.25, 0.65, 0.78)), hullMat);
+    chestBase.position.y = 0.32;
+    chest.add(chestBase);
+
+    const chestBand = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.3, 0.14, 0.82)), trimMat);
+    chestBand.position.y = 0.56;
+    chest.add(chestBand);
+
+    // Open hinged lid
+    const lid = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.39, 0.39, 1.25, 10, 1, false, 0, Math.PI)), hullMat);
+    lid.rotation.z = Math.PI / 2;
+    lid.rotation.x = -0.82;
+    lid.position.set(0, 0.74, -0.34);
+    chest.add(lid);
+
+    // Radiant golden treasure pile inside!
+    const goldMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.95,
+        metalness: 0.7,
+        roughness: 0.25,
+      })
+    );
+    const goldMound = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.45, 10, 8)), goldMat);
+    goldMound.scale.set(1.25, 0.52, 0.78);
+    goldMound.position.set(0, 0.62, 0);
+    chest.add(goldMound);
+
+    this.treasureGlowLight = new THREE.PointLight(0xfde047, 2.0, 6.5, 1.6);
+    this.treasureGlowLight.position.set(4.1, -0.1, -6.9);
+    this.scene.add(this.treasureGlowLight);
+    this.scene.add(chest);
+  }
+
+  private buildFishSchools(): void {
+    const count = this.isSplitscreen ? 22 : 36;
+    const fishGeo = this.trackGeo(new THREE.ConeGeometry(0.14, 0.44, 6));
+    fishGeo.rotateX(Math.PI / 2);
+    const fishMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.22,
+        roughness: 0.35,
+      })
+    );
+    this.schoolFishInstances = new THREE.InstancedMesh(fishGeo, fishMat, count);
+    const schoolColors = [
+      new THREE.Color(0xfacc15),
+      new THREE.Color(0xfb923c),
+      new THREE.Color(0x38bdf8),
+      new THREE.Color(0xf472b6),
+      new THREE.Color(0x4ade80),
+    ];
+
+    for (let i = 0; i < count; i++) {
+      const f: SchoolFish = {
+        angle: (i / count) * Math.PI * 2,
+        radius: 5.2 + (i % 5) * 1.45,
+        y: 0.4 + (i % 6) * 0.78,
+        speed: (i % 2 === 0 ? 1 : -1) * (0.28 + (i % 4) * 0.08),
+        bobPhase: i * 0.9,
+        scale: 0.65 + (i % 4) * 0.16,
+        centerZ: -8.5 - (i % 3) * 2.5,
+      };
+      this.schoolFish.push(f);
+      this.schoolFishInstances.setColorAt(i, schoolColors[i % schoolColors.length]);
+    }
+    if (this.schoolFishInstances.instanceColor) {
+      this.schoolFishInstances.instanceColor.needsUpdate = true;
+    }
+    this.scene.add(this.schoolFishInstances);
   }
 
   private buildObservationCube(): void {
@@ -1095,39 +1252,38 @@ export class ThousandLeaksScene implements MiniGameScene {
 
     const brassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xc58d3b,
-        metalness: 0.78,
-        roughness: 0.32,
+        color: 0xd99b42,
+        metalness: 0.76,
+        roughness: 0.28,
       })
     );
     const darkSteelMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x263547,
-        metalness: 0.72,
-        roughness: 0.42,
+        color: 0x33485c,
+        metalness: 0.68,
+        roughness: 0.38,
       })
     );
     const floorMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.floorTex,
-        metalness: 0.65,
-        roughness: 0.45,
+        metalness: 0.58,
+        roughness: 0.42,
       })
     );
     const glassMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x99e8ff,
+        color: 0xbaf6ff,
         transparent: true,
-        opacity: 0.15,
-        roughness: 0.08,
-        metalness: 0.1,
-        reflectivity: 0.85,
+        opacity: 0.11,
+        roughness: 0.06,
+        metalness: 0.08,
+        reflectivity: 0.88,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
 
-    // Floor grate platform
     const floor = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(CUBE_HALF_W * 2 + 0.24, 0.16, CUBE_BACK_Z - CUBE_FRONT_Z + 0.24)),
       floorMat
@@ -1135,12 +1291,11 @@ export class ThousandLeaksScene implements MiniGameScene {
     floor.position.set(0, -0.08, 0);
     cubeGroup.add(floor);
 
-    // Glowing aqua under-floor trim
     const underGlow = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(CUBE_HALF_W * 2 + 0.08, 0.04, CUBE_BACK_Z - CUBE_FRONT_Z + 0.08)),
       this.trackMat(
         new THREE.MeshBasicMaterial({
-          color: 0x22d3ee,
+          color: 0x38bdf8,
           transparent: true,
           opacity: 0.35,
         })
@@ -1162,7 +1317,6 @@ export class ThousandLeaksScene implements MiniGameScene {
       pillar.position.set(cx, CUBE_HEIGHT * 0.5, cz);
       cubeGroup.add(pillar);
 
-      // Decorative steel collars on each pillar
       for (const cy of [0.14, CUBE_HEIGHT * 0.5, CUBE_HEIGHT - 0.12]) {
         const collar = new THREE.Mesh(
           this.trackGeo(new THREE.CylinderGeometry(0.145, 0.145, 0.12, 12)),
@@ -1173,7 +1327,6 @@ export class ThousandLeaksScene implements MiniGameScene {
       }
     }
 
-    // Horizontal Brass Frame Beams (top & bottom)
     const widthSpan = CUBE_HALF_W * 2;
     const depthSpan = CUBE_BACK_Z - CUBE_FRONT_Z;
     const hBeamXGeo = this.trackGeo(new THREE.BoxGeometry(widthSpan + 0.12, 0.15, 0.15));
@@ -1192,10 +1345,9 @@ export class ThousandLeaksScene implements MiniGameScene {
       }
     }
 
-    // Instanced Brass Rivets along front top & bottom beams
+    // Instanced Rivets
     const rivetGeo = this.trackGeo(new THREE.SphereGeometry(0.026, 6, 5));
-    const rivetCount = 36;
-    const rivets = new THREE.InstancedMesh(rivetGeo, darkSteelMat, rivetCount);
+    const rivets = new THREE.InstancedMesh(rivetGeo, darkSteelMat, 36);
     let rIdx = 0;
     for (let i = 0; i < 12; i++) {
       const rx = -CUBE_HALF_W + 0.22 + (i / 11) * (widthSpan - 0.44);
@@ -1221,17 +1373,15 @@ export class ThousandLeaksScene implements MiniGameScene {
     rivets.instanceMatrix.needsUpdate = true;
     cubeGroup.add(rivets);
 
-    // Glowing Brass Corner Pressure Gauges on front pillars
+    // Brass Corner Pressure Gauges
     const gaugeBodyGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.08, 16));
     const gaugeFaceGeo = this.trackGeo(new THREE.CircleGeometry(0.15, 16));
-    const gaugeFaceMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ map: this.gaugeTex })
-    );
-    const gaugeSideCoords: [number, number, number][] = [
+    const gaugeFaceMat = this.trackMat(new THREE.MeshBasicMaterial({ map: this.gaugeTex }));
+    const gaugeCoords: [number, number, number][] = [
       [-CUBE_HALF_W + 0.18, 2.24, CUBE_FRONT_Z + 0.12],
       [CUBE_HALF_W - 0.18, 2.24, CUBE_FRONT_Z + 0.12],
     ];
-    for (const [gx, gy, gz] of gaugeSideCoords) {
+    for (const [gx, gy, gz] of gaugeCoords) {
       const gGroup = new THREE.Group();
       gGroup.position.set(gx, gy, gz);
       gGroup.rotation.y = gx < 0 ? 0.32 : -0.32;
@@ -1263,7 +1413,7 @@ export class ThousandLeaksScene implements MiniGameScene {
       cubeGroup.add(gGroup);
     }
 
-    // Translucent Reflective Glass Panels (Front, Left, Right, Ceiling)
+    // Crystal-Clear Reflective Glass Panels
     const frontGlass = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(widthSpan - 0.06, CUBE_HEIGHT - 0.08)),
       glassMat
@@ -1303,12 +1453,12 @@ export class ThousandLeaksScene implements MiniGameScene {
     const surfaceMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: 0x38bdf8,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.35,
-        map: this.causticsTex,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.3,
+        map: this.waterCausticsTex,
         transparent: true,
-        opacity: 0.62,
-        roughness: 0.14,
+        opacity: 0.58,
+        roughness: 0.12,
         metalness: 0.05,
         side: THREE.DoubleSide,
       })
@@ -1317,12 +1467,11 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.waterSurface.position.set(0, 0.05, 0);
     this.scene.add(this.waterSurface);
 
-    // Translucent submerged water volume box below the surface
     const volMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0x0284c7,
+        color: 0x0ea5e9,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.22,
         depthWrite: false,
       })
     );
@@ -1334,12 +1483,11 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.waterVolume.scale.y = 0.04;
     this.scene.add(this.waterVolume);
 
-    // Bright foam line along the front glass waterline
     const foamMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0xe0f2fe,
+        color: 0xf0f9ff,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
       })
     );
     this.waterFoamRing = new THREE.Mesh(
@@ -1350,38 +1498,51 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.scene.add(this.waterFoamRing);
   }
 
-  private buildLimbMarkers(): void {
-    const keys: LimbKey[] = ['head', 'leftHand', 'rightHand', 'leftFoot', 'rightFoot'];
-    const colors: Record<LimbKey, number> = {
-      head: 0xfacc15,
-      leftHand: 0x38bdf8,
-      rightHand: 0x22d3ee,
-      leftFoot: 0xa3e635,
-      rightFoot: 0x4ade80,
-    };
-    const ringGeo = this.trackGeo(new THREE.RingGeometry(0.085, 0.125, 20));
-    for (const key of keys) {
-      const mat = this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: colors[key],
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        })
-      );
-      const mesh = new THREE.Mesh(ringGeo, mat);
-      mesh.position.set(0, 1.0, CUBE_FRONT_Z + 0.06);
-      this.scene.add(mesh);
-      this.limbMarkers.set(key, mesh);
-    }
+  /**
+   * Bright golden central Pressure-Seal Ring that charges rapidly when ALL active
+   * leaks in the salvo are held simultaneously -> triggers KA-PLOPP!
+   */
+  private buildPressureSealIndicator(): void {
+    this.sealRingGroup = new THREE.Group();
+    this.sealRingGroup.position.set(0, 1.48, CUBE_FRONT_Z + 0.09);
+    this.sealRingGroup.visible = false;
+
+    const outerGeo = this.trackGeo(new THREE.RingGeometry(0.42, 0.50, 36));
+    const outerMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.sealOuterRing = new THREE.Mesh(outerGeo, outerMat);
+    this.sealRingGroup.add(this.sealOuterRing);
+
+    const fillGeo = this.trackGeo(new THREE.CircleGeometry(0.41, 32));
+    this.sealFillMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.sealFillDisc = new THREE.Mesh(fillGeo, this.sealFillMat);
+    this.sealFillDisc.scale.setScalar(0.01);
+    this.sealRingGroup.add(this.sealFillDisc);
+
+    this.scene.add(this.sealRingGroup);
   }
 
-  // --- Procedural 3D Sea Attackers (Fish, Crab, Shark Boss, Swordfish Boss) ---
+  // --- Characterful Animated 3D Sea Attackers ---
 
   private buildAttackerMesh(kind: AttackerKind): {
     group: THREE.Group;
     tailPivot: THREE.Object3D;
+    jawPivot?: THREE.Object3D;
     clawLeft?: THREE.Object3D;
     clawRight?: THREE.Object3D;
   } {
@@ -1395,39 +1556,39 @@ export class ThousandLeaksScene implements MiniGameScene {
         color: mainHex,
         emissive: mainHex,
         emissiveIntensity: 0.25,
-        roughness: 0.35,
+        roughness: 0.32,
       });
-      const stripeMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.4,
-      });
+      const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), bodyMat);
-      body.scale.set(0.65, 0.92, 1.45);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), bodyMat);
+      body.scale.set(0.68, 0.94, 1.48);
       group.add(body);
 
-      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.09, 12), stripeMat);
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.09, 12), stripeMat);
       stripe.rotation.x = Math.PI / 2;
       stripe.position.z = 0.04;
       group.add(stripe);
 
-      const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.26, 4), bodyMat);
-      dorsal.position.set(0, 0.27, -0.04);
+      const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.28, 4), bodyMat);
+      dorsal.position.set(0, 0.28, -0.04);
       dorsal.rotation.x = -0.35;
       group.add(dorsal);
 
-      for (const sx of [-0.14, 0.14]) {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), eyeMat);
-        eye.position.set(sx, 0.06, 0.28);
+      for (const sx of [-0.15, 0.15]) {
+        const eyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), stripeMat);
+        eyeWhite.position.set(sx, 0.07, 0.28);
+        group.add(eyeWhite);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), eyeMat);
+        eye.position.set(sx * 1.12, 0.07, 0.32);
         group.add(eye);
       }
 
-      tailPivot.position.set(0, 0, -0.36);
-      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.34, 4), bodyMat);
+      tailPivot.position.set(0, 0, -0.38);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.36, 4), bodyMat);
       tail.rotation.x = Math.PI / 2;
       tail.scale.set(0.32, 1, 1);
-      tail.position.z = -0.14;
+      tail.position.z = -0.15;
       tailPivot.add(tail);
       group.add(tailPivot);
 
@@ -1438,52 +1599,54 @@ export class ThousandLeaksScene implements MiniGameScene {
       const shellMat = new THREE.MeshStandardMaterial({
         color: 0xef4444,
         emissive: 0x991b1b,
-        emissiveIntensity: 0.28,
-        roughness: 0.35,
+        emissiveIntensity: 0.24,
+        roughness: 0.32,
       });
       const clawMat = new THREE.MeshStandardMaterial({
         color: 0xf97316,
         emissive: 0x9a3412,
-        emissiveIntensity: 0.25,
-        roughness: 0.35,
+        emissiveIntensity: 0.24,
+        roughness: 0.32,
       });
+      const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
-      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), shellMat);
-      shell.scale.set(1.25, 0.55, 0.92);
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 8), shellMat);
+      shell.scale.set(1.3, 0.56, 0.94);
       group.add(shell);
 
-      // Stalked eyes
-      for (const sx of [-0.12, 0.12]) {
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6), shellMat);
-        stalk.position.set(sx, 0.18, 0.22);
+      for (const sx of [-0.14, 0.14]) {
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 6), shellMat);
+        stalk.position.set(sx, 0.2, 0.24);
         group.add(stalk);
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), eyeMat);
-        eye.position.set(sx, 0.26, 0.23);
+        const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 6), whiteMat);
+        eyeW.position.set(sx, 0.29, 0.25);
+        group.add(eyeW);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), eyeMat);
+        eye.position.set(sx, 0.29, 0.295);
         group.add(eye);
       }
 
-      // 6 legs
       for (const side of [-1, 1]) {
         for (let i = 0; i < 3; i++) {
-          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 0.32, 6), shellMat);
-          leg.position.set(side * 0.36, -0.06, -0.12 + i * 0.12);
-          leg.rotation.z = side * 0.95;
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.018, 0.36, 6), shellMat);
+          leg.position.set(side * 0.4, -0.06, -0.14 + i * 0.14);
+          leg.rotation.z = side * 0.98;
           group.add(leg);
         }
       }
 
       const clawLeft = new THREE.Group();
-      clawLeft.position.set(-0.34, 0.04, 0.26);
-      const clMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), clawMat);
-      clMesh.scale.set(0.85, 0.75, 1.35);
+      clawLeft.position.set(-0.38, 0.06, 0.28);
+      const clMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), clawMat);
+      clMesh.scale.set(0.85, 0.78, 1.4);
       clawLeft.add(clMesh);
       group.add(clawLeft);
 
       const clawRight = new THREE.Group();
-      clawRight.position.set(0.34, 0.04, 0.26);
-      const crMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), clawMat);
-      crMesh.scale.set(0.85, 0.75, 1.35);
+      clawRight.position.set(0.38, 0.06, 0.28);
+      const crMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), clawMat);
+      crMesh.scale.set(0.85, 0.78, 1.4);
       clawRight.add(crMesh);
       group.add(clawRight);
 
@@ -1492,294 +1655,387 @@ export class ThousandLeaksScene implements MiniGameScene {
     }
 
     if (kind === 'shark') {
+      // Giant Shark Boss with animated opening jaw & teeth!
       const topMat = new THREE.MeshStandardMaterial({
-        color: 0x3b5978,
-        emissive: 0x0f2744,
-        emissiveIntensity: 0.3,
-        roughness: 0.32,
-        metalness: 0.2,
+        color: 0x476b8c,
+        emissive: 0x163452,
+        emissiveIntensity: 0.28,
+        roughness: 0.3,
+        metalness: 0.22,
       });
-      const bellyMat = new THREE.MeshStandardMaterial({
-        color: 0xe2e8f0,
-        roughness: 0.45,
-      });
+      const bellyMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
+      const mouthMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d });
+      const toothMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
 
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 10), topMat);
-      body.scale.set(0.82, 0.85, 2.35);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.56, 14, 10), topMat);
+      body.scale.set(0.85, 0.88, 2.45);
       group.add(body);
 
-      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 8), bellyMat);
-      belly.scale.set(0.76, 0.52, 2.0);
-      belly.position.set(0, -0.14, 0.06);
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 8), bellyMat);
+      belly.scale.set(0.78, 0.54, 2.05);
+      belly.position.set(0, -0.17, 0.08);
       group.add(belly);
 
-      // Iconic Shark Dorsal Fin
-      const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.62, 4), topMat);
-      dorsal.scale.set(0.32, 1, 1.1);
-      dorsal.position.set(0, 0.52, -0.12);
+      // Animated lower jaw + white teeth!
+      const jawPivot = new THREE.Group();
+      jawPivot.position.set(0, -0.18, 0.65);
+      const jawMesh = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.14, 0.56), bellyMat);
+      jawMesh.position.set(0, -0.04, 0.24);
+      jawPivot.add(jawMesh);
+      const mouthInside = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.44), mouthMat);
+      mouthInside.position.set(0, 0.02, 0.22);
+      jawPivot.add(mouthInside);
+      for (let t = -2; t <= 2; t++) {
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.1, 4), toothMat);
+        tooth.position.set(t * 0.095, 0.06, 0.46);
+        jawPivot.add(tooth);
+      }
+      group.add(jawPivot);
+
+      // Tall Dorsal Fin
+      const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.78, 4), topMat);
+      dorsal.scale.set(0.32, 1, 1.15);
+      dorsal.position.set(0, 0.66, -0.14);
       dorsal.rotation.x = -0.32;
       group.add(dorsal);
 
-      // Pectoral fins
       for (const side of [-1, 1]) {
-        const fin = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.62, 4), topMat);
+        const fin = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.78, 4), topMat);
         fin.rotation.z = side * 1.25;
         fin.rotation.y = -side * 0.35;
         fin.scale.set(0.3, 1, 0.9);
-        fin.position.set(side * 0.45, -0.1, 0.14);
+        fin.position.set(side * 0.56, -0.12, 0.16);
         group.add(fin);
       }
 
-      // Glowing amber eyes
-      for (const sx of [-0.24, 0.24]) {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), eyeMat);
-        eye.position.set(sx, 0.08, 0.72);
+      for (const sx of [-0.3, 0.3]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), eyeMat);
+        eye.position.set(sx, 0.12, 0.88);
         group.add(eye);
       }
 
-      // Sweeping tail fin
-      tailPivot.position.set(0, 0, -0.98);
-      const tailTop = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 4), topMat);
+      tailPivot.position.set(0, 0, -1.22);
+      const tailTop = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.88, 4), topMat);
       tailTop.scale.set(0.26, 1, 1);
-      tailTop.position.set(0, 0.18, -0.25);
+      tailTop.position.set(0, 0.22, -0.3);
       tailTop.rotation.x = -0.55;
       tailPivot.add(tailTop);
-      const tailBot = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.48, 4), topMat);
+      const tailBot = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.58, 4), topMat);
       tailBot.scale.set(0.26, 1, 1);
-      tailBot.position.set(0, -0.14, -0.2);
+      tailBot.position.set(0, -0.18, -0.24);
       tailBot.rotation.x = Math.PI + 0.55;
       tailPivot.add(tailBot);
       group.add(tailPivot);
 
-      return { group, tailPivot };
+      return { group, tailPivot, jawPivot };
     }
 
-    // Swordfish Boss
+    // Swordfish Torpedo Attacker
     const swordMat = new THREE.MeshStandardMaterial({
       color: 0x0284c7,
-      emissive: 0x075985,
-      emissiveIntensity: 0.38,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.34,
       metalness: 0.45,
-      roughness: 0.25,
+      roughness: 0.24,
     });
     const billMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
+      color: 0xf0f9ff,
       emissive: 0x38bdf8,
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.38,
       metalness: 0.6,
-      roughness: 0.2,
+      roughness: 0.18,
     });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
 
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10), swordMat);
-    body.scale.set(0.72, 0.85, 2.5);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 10), swordMat);
+    body.scale.set(0.72, 0.85, 2.55);
     group.add(body);
 
-    // Long gleaming sword bill
-    const bill = new THREE.Mesh(new THREE.ConeGeometry(0.055, 1.15, 8), billMat);
+    const bill = new THREE.Mesh(new THREE.ConeGeometry(0.055, 1.25, 8), billMat);
     bill.rotation.x = Math.PI / 2;
-    bill.position.set(0, 0.02, 1.32);
+    bill.position.set(0, 0.02, 1.38);
     group.add(bill);
 
-    // Tall sail dorsal fin
-    const sail = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.72, 4), billMat);
+    const sail = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.78, 4), billMat);
     sail.scale.set(0.2, 1, 1.4);
-    sail.position.set(0, 0.46, 0.05);
+    sail.position.set(0, 0.48, 0.05);
     sail.rotation.x = -0.4;
     group.add(sail);
 
-    for (const sx of [-0.18, 0.18]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), eyeMat);
-      eye.position.set(sx, 0.08, 0.58);
+    for (const sx of [-0.19, 0.19]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), eyeMat);
+      eye.position.set(sx, 0.08, 0.6);
       group.add(eye);
     }
 
-    tailPivot.position.set(0, 0, -0.82);
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.65, 4), swordMat);
+    tailPivot.position.set(0, 0, -0.86);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.68, 4), swordMat);
     tail.rotation.x = Math.PI / 2;
     tail.scale.set(0.24, 1, 1);
-    tail.position.z = -0.26;
+    tail.position.z = -0.28;
     tailPivot.add(tail);
     group.add(tailPivot);
 
     return { group, tailPivot };
   }
 
-  // --- Wave Management & Spawning ---
+  // --- Wave & Synchronized Salvo Spawning ---
 
   private setupWave(waveNum: number, showBanner: boolean): void {
     this.wave = waveNum;
     const waveIdx = Math.min(2, waveNum - 1);
-    const endlessExtra = this.difficulty === 'endless' && waveNum > 3 ? waveNum - 3 : 0;
+    const endlessExtra = this.difficulty === 'endless' && waveNum > 3 ? 1 : 0;
 
     this.waveTimeRemaining = this.config.waveDurations[waveIdx];
-    this.waveTargetLeaks = this.config.waveTotalLeaks[waveIdx] + endlessExtra * 2;
-    this.waveLeaksSpawned = 0;
-    this.waveLeaksPlugged = 0;
-    this.spawnCooldown = showBanner ? 1.8 : 0.9;
+    this.waveTargetSalvos = this.config.waveSalvoCounts[waveIdx] + endlessExtra;
+    this.waveSalvosSpawned = 0;
+    this.waveSalvosCleared = 0;
+    this.salvoCooldown = showBanner ? 1.8 : 0.75;
+    this.salvoSealProgress = 0;
+    this.twisterPhotoTakenThisSalvo = false;
 
     if (showBanner) {
-      this.waveTransitionTimer = 2.1;
-      // Bilge pump relief between waves
-      this.waterLevel = Math.max(0.04, this.waterLevel - 0.28);
+      this.waveTransitionTimer = 2.0;
+      this.waterLevel = Math.max(0.04, this.waterLevel - 0.30);
       const label =
         waveNum === 2
-          ? 'WELLE 2 — SCHWARM-ALARM!'
+          ? 'WELLE 2 — SCHWERTFISCHE & KRABBEN!'
           : waveNum === 3
-            ? 'WELLE 3 — HAIE & SCHWERTFISCHE!'
+            ? 'WELLE 3 — HAI-BOSS TWISTER!'
             : `ENDLOS-WELLE ${waveNum}!`;
       this.pushCallout(label, waveNum >= 3 ? '#f43f5e' : '#38bdf8');
     }
   }
 
-  private getWaveMaxSimultaneous(): number {
-    const waveIdx = Math.min(2, this.wave - 1);
-    return this.config.waveMaxSimultaneous[waveIdx];
-  }
+  private spawnNextSalvo(): void {
+    this.waveSalvosSpawned++;
+    this.salvoSealProgress = 0;
+    this.twisterPhotoTakenThisSalvo = false;
 
-  private getWaveSpawnInterval(): number {
-    const waveIdx = Math.min(2, this.wave - 1);
-    const endlessFactor =
-      this.difficulty === 'endless' && this.wave > 3
-        ? Math.max(0.68, 1 - (this.wave - 3) * 0.08)
-        : 1;
-    return this.config.spawnIntervalSec[waveIdx] * endlessFactor;
-  }
-
-  private spawnAttackerForNextLeak(): void {
-    // Pick an unoccupied slot (neither active leak nor incoming attacker)
-    const occupiedIds = new Set<number>();
-    for (const l of this.leaks) {
-      if (!l.resolved) occupiedIds.add(l.slot.id);
+    // Determine salvo size & attacker composition by wave!
+    if (this.wave === 1) {
+      // Wave 1: 1-2 leaks (Crabs & Reef Fish)
+      const count = this.waveSalvosSpawned === 1 ? 1 : 2;
+      const chosen = this.pickDistinctSlots(count, false);
+      chosen.forEach((slot, i) => {
+        const kind: AttackerKind = slot.allowCrab && (i % 2 === 1 || Math.random() < 0.48) ? 'crab' : 'fish';
+        this.spawnSingleAttacker(kind, [slot], false, i * 0.25);
+      });
+      return;
     }
-    for (const a of this.attackers) {
-      if (a.state === 'approaching' || a.state === 'ramming') {
-        occupiedIds.add(a.targetSlot.id);
+
+    if (this.wave === 2) {
+      // Wave 2: 2-4 simultaneous leaks (Swordfish, Crabs, and a 3-leak Shark Boss finale!)
+      const isSharkFinale = this.waveSalvosSpawned === this.waveTargetSalvos;
+      if (isSharkFinale) {
+        const slots = this.pickDistinctSlots(3, true);
+        this.spawnSharkBossSalvo(slots);
+      } else {
+        const count = this.waveSalvosSpawned === 1 ? 2 : 3;
+        const chosen = this.pickDistinctSlots(count, false);
+        chosen.forEach((slot, i) => {
+          const kind: AttackerKind =
+            i === 0 ? 'swordfish' : slot.allowCrab && Math.random() < 0.55 ? 'crab' : 'swordfish';
+          this.spawnSingleAttacker(kind, [slot], false, i * 0.22);
+        });
       }
+      return;
     }
 
-    const freeSlots = LEAK_SLOTS.filter((s) => !occupiedIds.has(s.id));
-    if (freeSlots.length === 0) return;
-
-    const slot = freeSlots[Math.floor(Math.random() * freeSlots.length)];
-
-    // Choose sea attacker based on current wave
-    let kind: AttackerKind;
-    if (this.wave >= 3) {
-      const roll = Math.random();
-      if (roll < 0.34) kind = 'shark';
-      else if (roll < 0.66) kind = 'swordfish';
-      else if (roll < 0.84 && slot.allowCrab) kind = 'crab';
-      else kind = 'fish';
-    } else if (this.wave === 2) {
-      kind = slot.allowCrab && Math.random() < 0.45 ? 'crab' : 'fish';
+    // Wave 3+: Giant Shark Boss tearing open 4-5 simultaneous Twister leaks + Swordfish!
+    const isBigShark = this.waveSalvosSpawned % 2 === 1 || this.waveSalvosSpawned === this.waveTargetSalvos;
+    if (isBigShark) {
+      const want5 = this.waveSalvosSpawned >= 2 || this.difficulty !== 'basic';
+      if (want5) {
+        const pattern = TWISTER_PATTERNS_5[this.waveSalvosSpawned % TWISTER_PATTERNS_5.length];
+        const slots = pattern.map((id) => LEAK_SLOTS[id]);
+        this.spawnSharkBossSalvo(slots);
+      } else {
+        const slots = this.pickDistinctSlots(4, true);
+        this.spawnSharkBossSalvo(slots);
+      }
     } else {
-      kind = slot.allowCrab && Math.random() < 0.35 ? 'crab' : 'fish';
+      const chosen = this.pickDistinctSlots(3, false);
+      chosen.forEach((slot, i) => {
+        this.spawnSingleAttacker(i < 2 ? 'swordfish' : 'crab', [slot], false, i * 0.2);
+      });
     }
+  }
 
-    const isBoss = kind === 'shark' || kind === 'swordfish';
+  private pickDistinctSlots(count: number, frontOnly: boolean): LeakSlot[] {
+    const pool = frontOnly
+      ? LEAK_SLOTS.filter((s) => s.wall === 'front')
+      : [...LEAK_SLOTS];
+    // Shuffle copy
+    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+    return shuffled.slice(0, Math.min(count, shuffled.length));
+  }
+
+  private spawnSingleAttacker(
+    kind: AttackerKind,
+    slots: LeakSlot[],
+    isBoss: boolean,
+    delayOffset = 0
+  ): void {
+    const primarySlot = slots[0];
     const built = this.buildAttackerMesh(kind);
+    const impactOffset = kind === 'swordfish' ? 0.95 : 0.44;
+    const impactPos = primarySlot.pos.clone().addScaledVector(primarySlot.normal, -impactOffset);
 
-    // Impact point just outside the glass surface
-    const impactOffset = isBoss ? 0.85 : 0.42;
-    const impactPos = slot.pos.clone().addScaledVector(slot.normal, -impactOffset);
-
-    // Start point further out in the ocean
-    const startPos = impactPos
-      .clone()
-      .addScaledVector(slot.normal, -(isBoss ? 11.5 : 8.5));
-    startPos.x += (Math.random() - 0.5) * 4.5;
-    startPos.y = Math.max(-0.4, Math.min(4.2, impactPos.y + (Math.random() - 0.5) * 2.2));
+    let startPos: THREE.Vector3;
+    if (kind === 'crab') {
+      // Crab scuttles sideways along the outside glass!
+      const sideDir = primarySlot.bx <= 0 ? -1 : 1;
+      startPos = impactPos.clone();
+      startPos.x += sideDir * 3.8;
+      startPos.y = Math.max(-0.5, impactPos.y - 0.45);
+      startPos.z -= 0.6;
+    } else {
+      startPos = impactPos.clone().addScaledVector(primarySlot.normal, -(kind === 'swordfish' ? 11.5 : 8.5));
+      startPos.x += (Math.random() - 0.5) * 4.2;
+      startPos.y = Math.max(-0.3, Math.min(4.0, impactPos.y + (Math.random() - 0.5) * 2.0));
+    }
 
     const retreatPos = startPos.clone();
-    retreatPos.x += (Math.random() > 0.5 ? 1 : -1) * 5.5;
-    retreatPos.y += 1.4;
+    retreatPos.x += (Math.random() > 0.5 ? 1 : -1) * 6.0;
+    retreatPos.y += 1.6;
+    retreatPos.z -= 5.0;
 
     built.group.position.copy(startPos);
     built.group.lookAt(impactPos);
     this.scene.add(built.group);
 
-    const approachDuration = isBoss ? 1.45 : 1.25;
-    const attacker: SeaAttacker = {
+    // Swordfish telegraph ring on glass before torpedo strike!
+    let telegraphRing: THREE.Mesh | undefined;
+    if (kind === 'swordfish') {
+      const tGeo = new THREE.RingGeometry(0.18, 0.28, 22);
+      const tMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      telegraphRing = new THREE.Mesh(tGeo, tMat);
+      telegraphRing.position.copy(primarySlot.pos);
+      telegraphRing.lookAt(primarySlot.pos.clone().add(primarySlot.normal));
+      this.scene.add(telegraphRing);
+    }
+
+    this.attackers.push({
       id: this.nextEntityId++,
       kind,
       isBoss,
       group: built.group,
       tailPivot: built.tailPivot,
+      jawPivot: built.jawPivot,
       clawLeft: built.clawLeft,
       clawRight: built.clawRight,
-      state: 'approaching',
-      targetSlot: slot,
+      telegraphRing,
+      state: kind === 'swordfish' ? 'circling' : 'approaching',
+      targetSlots: slots,
+      startPos,
+      impactPos,
+      retreatPos,
+      t: -delayOffset,
+      duration: kind === 'swordfish' ? 0.95 : kind === 'crab' ? 1.35 : 1.15,
+      swimPhase: Math.random() * Math.PI * 2,
+      circleAngle: Math.random() * Math.PI * 2,
+      leakIds: [],
+    });
+  }
+
+  private spawnSharkBossSalvo(slots: LeakSlot[]): void {
+    const built = this.buildAttackerMesh('shark');
+    const impactPos = new THREE.Vector3(0, 1.32, CUBE_FRONT_Z - 1.15);
+    const startPos = new THREE.Vector3(-6.2, 1.85, -10.2);
+    const retreatPos = new THREE.Vector3(6.8, 3.2, -16.5);
+
+    built.group.position.copy(startPos);
+    this.scene.add(built.group);
+
+    if (this.isAudioOwner) {
+      soundEngine.playSharkTension();
+    }
+    this.pushCallout('ACHTUNG — RIESEN-HAI!', '#fb7185');
+
+    this.attackers.push({
+      id: this.nextEntityId++,
+      kind: 'shark',
+      isBoss: true,
+      group: built.group,
+      tailPivot: built.tailPivot,
+      jawPivot: built.jawPivot,
+      state: 'circling',
+      targetSlots: slots,
       startPos,
       impactPos,
       retreatPos,
       t: 0,
-      duration: approachDuration,
-      swimPhase: Math.random() * Math.PI * 2,
-      leakId: null,
-    };
-
-    this.attackers.push(attacker);
-    this.waveLeaksSpawned++;
+      duration: 1.55, // Majestic circling telegraph before head-on jaw ram!
+      swimPhase: 0,
+      circleAngle: -Math.PI * 0.65,
+      leakIds: [],
+    });
   }
 
   private createLeakAtSlot(slot: LeakSlot, kind: AttackerKind, isBoss: boolean): LeakInstance {
+    // Avoid duplicating a leak on the exact same slot
+    const existing = this.leaks.find((l) => !l.resolved && l.slot.id === slot.id);
+    if (existing) return existing;
+
     const group = new THREE.Group();
     group.position.copy(slot.pos);
-
-    // Orient local +Z along the inward glass normal
-    const targetLook = slot.pos.clone().add(slot.normal);
-    group.lookAt(targetLook);
+    group.lookAt(slot.pos.clone().add(slot.normal));
 
     const crackMat = new THREE.MeshBasicMaterial({
       map: this.crackTex,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.96,
       depthWrite: false,
     });
     const crackMesh = new THREE.Mesh(this.crackGeo, crackMat);
-    if (isBoss) crackMesh.scale.setScalar(1.22);
+    if (isBoss) crackMesh.scale.setScalar(1.18);
     group.add(crackMesh);
 
-    // Outer target ring
-    const outerRingGeo = new THREE.RingGeometry(0.27, 0.34, 28);
+    // Outer target ring (cyan/rose -> vivid emerald green when HELD!)
+    const outerRingGeo = new THREE.RingGeometry(0.26, 0.34, 28);
     const outerRingMat = new THREE.MeshBasicMaterial({
       color: isBoss ? 0xf43f5e : 0x38bdf8,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
-    outerRing.position.z = 0.025;
+    outerRing.position.z = 0.024;
     group.add(outerRing);
 
-    // Inner radial plug progress ring (scales/rotates smoothly as player holds)
-    const progressRingGeo = new THREE.RingGeometry(0.14, 0.25, 24);
-    const progressRingMat = new THREE.MeshBasicMaterial({
-      color: 0x84cc16,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const progressRing = new THREE.Mesh(progressRingGeo, progressRingMat);
-    progressRing.position.z = 0.032;
-    progressRing.scale.setScalar(0.01);
-    group.add(progressRing);
-
-    // Center plug seal disc
-    const plugGlowMat = new THREE.MeshBasicMaterial({
-      color: 0xbef264,
+    // Water-deflection splash ring (appears & pulses vividly when body covers the leak!)
+    const deflectRingGeo = new THREE.RingGeometry(0.32, 0.45, 24);
+    const deflectRingMat = new THREE.MeshBasicMaterial({
+      color: 0x4ade80,
       transparent: true,
       opacity: 0.0,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const plugGlowMesh = new THREE.Mesh(new THREE.CircleGeometry(0.16, 18), plugGlowMat);
-    plugGlowMesh.position.z = 0.036;
-    group.add(plugGlowMesh);
+    const deflectRing = new THREE.Mesh(deflectRingGeo, deflectRingMat);
+    deflectRing.position.z = 0.032;
+    group.add(deflectRing);
+
+    // Vivid emerald held seal core
+    const holdGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const holdGlowMesh = new THREE.Mesh(new THREE.CircleGeometry(0.24, 20), holdGlowMat);
+    holdGlowMesh.position.z = 0.028;
+    group.add(holdGlowMesh);
 
     this.scene.add(group);
 
@@ -1792,37 +2048,20 @@ export class ThousandLeaksScene implements MiniGameScene {
       crackMesh,
       outerRing,
       outerRingMat,
-      progressRing,
-      progressRingMat,
-      plugGlowMesh,
-      plugGlowMat,
-      plugProgress: 0,
-      isCovered: false,
-      coveredBy: null,
+      deflectRing,
+      deflectRingMat,
+      holdGlowMesh,
+      holdGlowMat,
+      isHeld: false,
+      holdGraceTimer: 0,
+      demoPinned: false,
+      heldBy: null,
       age: 0,
       sprayTimer: 0,
       resolved: false,
     };
 
     this.leaks.push(leak);
-
-    // Impact audio + micro camera shake + glass shatter particles
-    this.cameraShake = Math.max(this.cameraShake, isBoss ? 0.22 : 0.12);
-    this.lensSplashNonce++;
-    this.lensSplashIntensity = isBoss ? 0.72 : 0.42;
-    if (this.isAudioOwner) {
-      soundEngine.playGlassCrack();
-      soundEngine.playWaterSpray();
-    }
-    this.spawnBurst(slot.pos, slot.normal, isBoss ? 14 : 9, false);
-
-    if (isBoss) {
-      this.pushCallout(
-        kind === 'shark' ? 'HAI-ANGRIFF!' : 'SCHWERTFISCH-LECK!',
-        '#fb7185'
-      );
-    }
-
     return leak;
   }
 
@@ -1830,7 +2069,6 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.scene.remove(leak.group);
     leak.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        // Do not dispose shared crackGeo
         if (obj.geometry !== this.crackGeo) {
           obj.geometry.dispose();
         }
@@ -1844,35 +2082,56 @@ export class ThousandLeaksScene implements MiniGameScene {
     origin: THREE.Vector3,
     normal: THREE.Vector3,
     count: number,
-    isSpark: boolean,
+    mode: 'jet' | 'deflect' | 'spark',
     isGold = false
   ): void {
-    const cap = this.isSplitscreen ? 85 : 140;
+    const cap = this.isSplitscreen ? 95 : 155;
     for (let i = 0; i < count; i++) {
       if (this.particles.length >= cap) break;
+      const isSpark = mode === 'spark';
       const mat = isSpark
         ? isGold
           ? this.sparkMatGold
           : i % 2 === 0
             ? this.sparkMatLime
             : this.sparkMatCyan
-        : this.dropMat;
+        : mode === 'deflect'
+          ? this.deflectMat
+          : this.dropMat;
+
       const mesh = new THREE.Mesh(isSpark ? this.sparkGeo : this.dropGeo, mat);
       mesh.position.copy(origin);
       this.scene.add(mesh);
 
-      const speed = isSpark ? 1.8 + Math.random() * 2.4 : 2.1 + Math.random() * 2.6;
-      const spread = isSpark ? 1.4 : 0.55;
-      this.particles.push({
-        mesh,
-        vx: normal.x * speed + (Math.random() - 0.5) * spread * speed,
-        vy: normal.y * speed + (Math.random() - 0.25) * spread * speed,
-        vz: normal.z * speed + (Math.random() - 0.5) * spread * speed,
-        life: 0,
-        maxLife: isSpark ? 0.48 + Math.random() * 0.24 : 0.42 + Math.random() * 0.28,
-        gravity: isSpark ? 2.6 : 5.4,
-        isSpark,
-      });
+      if (mode === 'deflect') {
+        // Water deflects radially sideways off the player's limb along the glass!
+        const ang = Math.random() * Math.PI * 2;
+        const speed = 1.6 + Math.random() * 1.4;
+        const isFront = Math.abs(normal.z) > 0.5;
+        this.particles.push({
+          mesh,
+          vx: isFront ? Math.cos(ang) * speed : normal.x * 0.4,
+          vy: Math.sin(ang) * speed + 0.4,
+          vz: isFront ? normal.z * 0.45 : Math.cos(ang) * speed,
+          life: 0,
+          maxLife: 0.28 + Math.random() * 0.14,
+          gravity: 3.6,
+          isSpark: false,
+        });
+      } else {
+        const speed = isSpark ? 2.0 + Math.random() * 2.6 : 2.3 + Math.random() * 2.5;
+        const spread = isSpark ? 1.5 : 0.48;
+        this.particles.push({
+          mesh,
+          vx: normal.x * speed + (Math.random() - 0.5) * spread * speed,
+          vy: normal.y * speed + (Math.random() - 0.25) * spread * speed,
+          vz: normal.z * speed + (Math.random() - 0.5) * spread * speed,
+          life: 0,
+          maxLife: isSpark ? 0.52 + Math.random() * 0.26 : 0.40 + Math.random() * 0.24,
+          gravity: isSpark ? 2.4 : 5.4,
+          isSpark,
+        });
+      }
     }
   }
 
@@ -1888,7 +2147,10 @@ export class ThousandLeaksScene implements MiniGameScene {
     return poseEngine.getState();
   }
 
-  private extractFiveBodyPoints(pose: PoseState): Record<LimbKey, BodyPoint> {
+  private extractBodyPoints(pose: PoseState): {
+    limbs: Record<LimbKey, BodyPoint>;
+    torso: BodyPoint;
+  } {
     const lean = pose.leanX || 0;
     const duck = pose.duckAmount || 0;
     const jump = pose.jumpHeight || 0;
@@ -1898,7 +2160,6 @@ export class ThousandLeaksScene implements MiniGameScene {
       y: THREE.MathUtils.clamp(0.84 - duck * 0.36 + jump * 0.16, 0.15, 0.96),
       visible: true,
     };
-
     const leftHand: BodyPoint = pose.leftHand?.visible
       ? { ...pose.leftHand }
       : {
@@ -1906,7 +2167,6 @@ export class ThousandLeaksScene implements MiniGameScene {
           y: THREE.MathUtils.clamp(0.56 - duck * 0.24 + jump * 0.18, 0.1, 0.96),
           visible: true,
         };
-
     const rightHand: BodyPoint = pose.rightHand?.visible
       ? { ...pose.rightHand }
       : {
@@ -1914,83 +2174,71 @@ export class ThousandLeaksScene implements MiniGameScene {
           y: THREE.MathUtils.clamp(0.56 - duck * 0.24 + jump * 0.18, 0.1, 0.96),
           visible: true,
         };
-
     const leftFoot: BodyPoint = pose.leftFoot ?? {
       x: THREE.MathUtils.clamp(lean * 0.45 - 0.32, -0.92, 0.92),
       y: THREE.MathUtils.clamp(0.18 + jump * 0.26, 0.08, 0.85),
       visible: true,
     };
-
     const rightFoot: BodyPoint = pose.rightFoot ?? {
       x: THREE.MathUtils.clamp(lean * 0.45 + 0.32, -0.92, 0.92),
       y: THREE.MathUtils.clamp(0.18 + jump * 0.26, 0.08, 0.85),
       visible: true,
     };
 
-    // Super-intuitive Demo Mode overrides (Mouse cursor + Space/Enter/1-5 snap)
-    if (pose.demoMode) {
-      if (this.demoPointerActive) {
-        if (this.demoPointerBx < -0.1) {
-          leftHand.x = this.demoPointerBx;
-          leftHand.y = this.demoPointerBy;
-          leftHand.visible = true;
-        } else {
-          rightHand.x = this.demoPointerBx;
-          rightHand.y = this.demoPointerBy;
-          rightHand.visible = true;
-        }
-      }
+    const torso: BodyPoint = {
+      x: THREE.MathUtils.clamp((head.x + (leftFoot.x + rightFoot.x) * 0.5) * 0.5, -0.9, 0.9),
+      y: THREE.MathUtils.clamp(0.52 - duck * 0.24 + jump * 0.16, 0.18, 0.78),
+      visible: true,
+    };
 
-      // If user clicked/held or pressed Space/Enter/1-5, smoothly snap the closest limb to target leak
-      if (this.demoSnapTimer > 0 || this.demoMouseDown) {
-        const activeLeaks = this.leaks.filter((l) => !l.resolved);
-        if (activeLeaks.length > 0) {
-          let targetLeak: LeakInstance | null = null;
-          if (
-            this.demoSnapLeakIndex !== null &&
-            activeLeaks[this.demoSnapLeakIndex]
-          ) {
-            targetLeak = activeLeaks[this.demoSnapLeakIndex];
-          } else {
-            // Closest to pointer or oldest active leak
-            let bestDist = Infinity;
-            for (const l of activeLeaks) {
-              const d = Math.hypot(
-                l.slot.bx - this.demoPointerBx,
-                l.slot.by - this.demoPointerBy
-              );
-              if (d < bestDist) {
-                bestDist = d;
-                targetLeak = l;
-              }
-            }
-          }
-          if (targetLeak) {
-            const { bx, by } = targetLeak.slot;
-            if (by > 0.78 && Math.abs(bx) < 0.22) {
-              head.x = bx;
-              head.y = by;
-            } else if (by < 0.34) {
-              if (bx < 0) {
-                leftFoot.x = bx;
-                leftFoot.y = by;
-              } else {
-                rightFoot.x = bx;
-                rightFoot.y = by;
-              }
-            } else if (bx < 0) {
-              leftHand.x = bx;
-              leftHand.y = by;
-            } else {
-              rightHand.x = bx;
-              rightHand.y = by;
-            }
-          }
+    if (pose.demoMode && this.demoPointerActive) {
+      if (this.demoPointerBx < -0.08) {
+        leftHand.x = this.demoPointerBx;
+        leftHand.y = this.demoPointerBy;
+        leftHand.visible = true;
+      } else {
+        rightHand.x = this.demoPointerBx;
+        rightHand.y = this.demoPointerBy;
+        rightHand.visible = true;
+      }
+    }
+
+    return {
+      limbs: { head, leftHand, rightHand, leftFoot, rightFoot },
+      torso,
+    };
+  }
+
+  private pinNextDemoLeak(indexOverride: number | null): void {
+    const active = this.leaks.filter((l) => !l.resolved);
+    if (active.length === 0) return;
+
+    let target: LeakInstance | undefined;
+    if (indexOverride !== null && active[indexOverride]) {
+      target = active[indexOverride];
+    } else {
+      // Closest unpinned leak to pointer, or first unpinned leak
+      const unpinned = active.filter((l) => !l.demoPinned);
+      const candidates = unpinned.length > 0 ? unpinned : active;
+      let bestDist = Infinity;
+      for (const l of candidates) {
+        const d = Math.hypot(l.slot.bx - this.demoPointerBx, l.slot.by - this.demoPointerBy);
+        if (d < bestDist) {
+          bestDist = d;
+          target = l;
         }
       }
     }
 
-    return { head, leftHand, rightHand, leftFoot, rightFoot };
+    if (target) {
+      target.demoPinned = true;
+      target.isHeld = true;
+      target.holdGraceTimer = 0.4;
+      if (this.isAudioOwner) {
+        soundEngine.playLeakPlug();
+      }
+      this.spawnBurst(target.slot.pos, target.slot.normal, 8, 'deflect');
+    }
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -2004,10 +2252,12 @@ export class ThousandLeaksScene implements MiniGameScene {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (this.paused || this.finished) return;
     this.onPointerMove(e);
-    this.demoMouseDown = true;
-    this.demoSnapLeakIndex = null;
-    this.demoSnapTimer = 0.68;
+    const pose = this.readPlayerPose();
+    if (pose.demoMode) {
+      this.pinNextDemoLeak(null);
+    }
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -2015,36 +2265,33 @@ export class ThousandLeaksScene implements MiniGameScene {
     const pose = this.readPlayerPose();
     if (!pose.demoMode) return;
 
-    // P1: Space or 1-5; P2: Enter/ShiftRight or Numpad1-5
     if (this.playerIndex === 0) {
       if (e.code === 'Space') {
-        this.demoSnapLeakIndex = null;
-        this.demoSnapTimer = 0.72;
+        this.pinNextDemoLeak(null);
       } else if (e.code >= 'Digit1' && e.code <= 'Digit5') {
-        this.demoSnapLeakIndex = Number(e.code.charAt(5)) - 1;
-        this.demoSnapTimer = 0.72;
+        this.pinNextDemoLeak(Number(e.code.charAt(5)) - 1);
       }
     } else {
       if (e.code === 'Enter' || e.code === 'ShiftRight') {
-        this.demoSnapLeakIndex = null;
-        this.demoSnapTimer = 0.72;
+        this.pinNextDemoLeak(null);
       } else if (e.code >= 'Numpad1' && e.code <= 'Numpad5') {
-        this.demoSnapLeakIndex = Number(e.code.charAt(6)) - 1;
-        this.demoSnapTimer = 0.72;
+        this.pinNextDemoLeak(Number(e.code.charAt(6)) - 1);
       }
     }
   }
 
   private onResize(): void {
     if (this.disposed) return;
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    this.renderer.setSize(width, height, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
   }
 
-  // --- Main Animation & Gameplay Loop ---
+  // --- Main Loop ---
 
   private loop = (now: number): void => {
     if (this.disposed) return;
@@ -2071,11 +2318,7 @@ export class ThousandLeaksScene implements MiniGameScene {
 
   private update(dt: number): void {
     this.elapsed += dt;
-    if (this.demoSnapTimer > 0) {
-      this.demoSnapTimer = Math.max(0, this.demoSnapTimer - dt);
-    }
 
-    // Decay HUD hitFlash & callouts
     if (this.hitFlash > 0) {
       this.hitFlash = Math.max(0, this.hitFlash - dt * 1.6);
     }
@@ -2084,17 +2327,13 @@ export class ThousandLeaksScene implements MiniGameScene {
       this.callouts = this.callouts.filter((c) => c.ttl > 0);
     }
 
-    // Read player pose & update AvatarRig
+    // Read pose & animate Hero Avatar inside the glass cube
     const pose = this.readPlayerPose();
-    const targetAvatarX = THREE.MathUtils.clamp((pose.leanX || 0) * 0.65, -0.78, 0.78);
+    const targetAvatarX = THREE.MathUtils.clamp((pose.leanX || 0) * 0.68, -0.82, 0.82);
     this.avatarX += (targetAvatarX - this.avatarX) * Math.min(1, dt * 10);
     this.avatar.updateFromPose(pose, this.avatarX, (pose.jumpHeight || 0) * 0.42, dt);
 
-    // Update 5-point projected limb markers on glass
-    const points = this.extractFiveBodyPoints(pose);
-    this.updateLimbMarkers(points);
-
-    // Animate ocean world (caustics, sunbeams, kelp, rising bubbles, interior water)
+    const bodyPoints = this.extractBodyPoints(pose);
     this.updateEnvironment(dt);
 
     // Countdown Phase
@@ -2111,7 +2350,7 @@ export class ThousandLeaksScene implements MiniGameScene {
           soundEngine.playCountdown(true);
           soundEngine.startUnderwaterMusic();
         }
-        this.pushCallout('WELLE 1 — DICHTE DIE LECKS!', '#38bdf8');
+        this.pushCallout('ALLE LECKS GLEICHZEITIG ZUHALTEN!', '#38bdf8');
       } else {
         this.countdown = ceilVal;
       }
@@ -2130,60 +2369,53 @@ export class ThousandLeaksScene implements MiniGameScene {
     if (this.waveTransitionTimer > 0) {
       this.waveTransitionTimer = Math.max(0, this.waveTransitionTimer - dt);
     } else {
-      // Active wave gameplay
       this.waveTimeRemaining = Math.max(0, this.waveTimeRemaining - dt);
 
-      const activeCount =
-        this.leaks.filter((l) => !l.resolved).length +
-        this.attackers.filter((a) => a.state === 'approaching' || a.state === 'ramming').length;
+      const activeLeaks = this.leaks.filter((l) => !l.resolved).length;
+      const activeIncoming = this.attackers.filter(
+        (a) => a.state === 'circling' || a.state === 'approaching' || a.state === 'ramming'
+      ).length;
 
-      this.spawnCooldown -= dt;
-      if (
-        this.spawnCooldown <= 0 &&
-        this.waveLeaksSpawned < this.waveTargetLeaks &&
-        activeCount < this.getWaveMaxSimultaneous()
-      ) {
-        this.spawnAttackerForNextLeak();
-        this.spawnCooldown = this.getWaveSpawnInterval();
+      // Spawn next synchronized salvo once current salvo is cleared!
+      if (activeLeaks === 0 && activeIncoming === 0 && this.waveSalvosSpawned < this.waveTargetSalvos) {
+        this.salvoCooldown -= dt;
+        if (this.salvoCooldown <= 0) {
+          this.spawnNextSalvo();
+          this.salvoCooldown = 1.15;
+        }
       }
     }
 
-    // Update Sea Attackers
     this.updateAttackers(dt);
-
-    // Update Active Leaks & 5-Point Plugging
-    this.updateLeaks(dt, points);
-
-    // Update Interior Water Level
+    this.updateLeaksAndTwisterSeal(dt, bodyPoints);
     this.updateWaterLevel(dt);
-
-    // Update Particles & Camera
     this.updateParticles(dt);
     this.updateCamera(dt);
 
-    // Check Wave Completion (all wave leaks plugged OR wave timer expired)
-    const remainingActive = this.leaks.filter((l) => !l.resolved).length;
+    // Check Wave Completion
+    const remainingLeaks = this.leaks.filter((l) => !l.resolved).length;
     const remainingIncoming = this.attackers.filter(
-      (a) => a.state === 'approaching' || a.state === 'ramming'
+      (a) => a.state === 'circling' || a.state === 'approaching' || a.state === 'ramming'
     ).length;
-    const allWaveLeaksDone =
-      this.waveLeaksSpawned >= this.waveTargetLeaks &&
-      remainingActive === 0 &&
+    const allSalvosDone =
+      this.waveSalvosSpawned >= this.waveTargetSalvos &&
+      remainingLeaks === 0 &&
       remainingIncoming === 0;
 
-    if (this.waveTransitionTimer <= 0 && (allWaveLeaksDone || this.waveTimeRemaining <= 0)) {
-      if (allWaveLeaksDone) {
-        const waveBonus = 250 * this.wave;
+    if (this.waveTransitionTimer <= 0 && (allSalvosDone || this.waveTimeRemaining <= 0)) {
+      if (allSalvosDone) {
+        const waveBonus = 300 * this.wave;
         this.score += waveBonus;
-        this.pushCallout(`WELLE ${this.wave} GESCHAFFT! +${waveBonus}`, '#84cc16');
+        this.pushCallout(`WELLE ${this.wave} PERFEKT! +${waveBonus}`, '#4ade80');
       }
 
-      // Clear lingering wave leaks cleanly on timer expiry
-      if (this.waveTimeRemaining <= 0 && remainingActive > 0) {
+      if (this.waveTimeRemaining <= 0 && remainingLeaks > 0) {
         for (const l of this.leaks) {
           this.disposeLeakVisuals(l);
         }
         this.leaks = [];
+        this.salvoSealProgress = 0;
+        this.sealRingGroup.visible = false;
       }
 
       if (this.difficulty === 'endless') {
@@ -2198,59 +2430,52 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.throttledHud(dt);
   }
 
-  private updateLimbMarkers(points: Record<LimbKey, BodyPoint>): void {
-    (Object.keys(points) as LimbKey[]).forEach((key) => {
-      const marker = this.limbMarkers.get(key);
-      if (!marker) return;
-      const pt = points[key];
-      marker.visible = pt.visible;
-      if (!pt.visible) return;
-
-      // Map normalized body point (-1..1, 0..1) onto the front/side observation glass
-      const absX = Math.abs(pt.x);
-      if (absX > 0.78) {
-        const side = pt.x < 0 ? -1 : 1;
-        marker.position.set(
-          side * (CUBE_HALF_W - 0.05),
-          THREE.MathUtils.clamp(0.28 + pt.y * 2.15, 0.25, 2.45),
-          -0.58
-        );
-        marker.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-      } else {
-        marker.position.set(
-          THREE.MathUtils.clamp(pt.x * 1.68, -CUBE_HALF_W + 0.14, CUBE_HALF_W - 0.14),
-          THREE.MathUtils.clamp(0.24 + pt.y * 2.18, 0.24, 2.45),
-          CUBE_FRONT_Z + 0.055
-        );
-        marker.rotation.y = 0;
-      }
-      const pulse = 0.92 + Math.sin(this.elapsed * 5 + marker.position.x * 2) * 0.08;
-      marker.scale.setScalar(pulse);
-    });
-  }
-
   private updateEnvironment(dt: number): void {
-    // Scroll caustics texture
-    this.causticsTex.offset.x = (this.elapsed * 0.045) % 1;
-    this.causticsTex.offset.y = (this.elapsed * 0.032) % 1;
+    // Dancing caustics on golden sand & interior water
+    this.sandCausticsTex.offset.x = (this.elapsed * 0.04) % 1;
+    this.sandCausticsTex.offset.y = (this.elapsed * 0.028) % 1;
+    this.waterCausticsTex.offset.x = (this.elapsed * 0.055) % 1;
+    this.waterCausticsTex.offset.y = (this.elapsed * 0.038) % 1;
 
-    // Gentle sunbeam sway
+    // Shimmering sunbeams
     for (let i = 0; i < this.sunbeams.length; i++) {
       const ray = this.sunbeams[i];
       const mat = ray.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.07 + Math.sin(this.elapsed * 0.9 + i * 1.4) * 0.03;
+      mat.opacity = 0.10 + Math.sin(this.elapsed * 1.1 + i * 1.4) * 0.045;
     }
 
-    // Sway kelp fronds
+    // Swaying kelp
     for (const k of this.kelpStrands) {
-      k.mesh.rotation.z = k.baseRotZ + Math.sin(this.elapsed * k.speed + k.phase) * 0.14;
+      k.mesh.rotation.z = k.baseRotZ + Math.sin(this.elapsed * k.speed + k.phase) * 0.16;
     }
 
-    // Rising ambient ocean bubbles
+    // Treasure chest golden pulse
+    this.treasureGlowLight.intensity = 1.85 + Math.sin(this.elapsed * 3.2) * 0.45;
+
+    // Colorful background tropical fish schools
+    for (let i = 0; i < this.schoolFish.length; i++) {
+      const f = this.schoolFish[i];
+      f.angle += f.speed * dt;
+      const fx = Math.cos(f.angle) * f.radius;
+      const fz = f.centerZ + Math.sin(f.angle) * (f.radius * 0.45);
+      const fy = f.y + Math.sin(this.elapsed * 2.2 + f.bobPhase) * 0.18;
+
+      this.dummy.position.set(fx, fy, fz);
+      const nextAngle = f.angle + Math.sign(f.speed) * 0.1;
+      const nx = Math.cos(nextAngle) * f.radius;
+      const nz = f.centerZ + Math.sin(nextAngle) * (f.radius * 0.45);
+      this.dummy.lookAt(nx, fy, nz);
+      this.dummy.scale.setScalar(f.scale);
+      this.dummy.updateMatrix();
+      this.schoolFishInstances.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.schoolFishInstances.instanceMatrix.needsUpdate = true;
+
+    // Rising ambient bubbles
     for (let i = 0; i < this.ambientBubbles.length; i++) {
       const b = this.ambientBubbles[i];
       b.y += b.speed * dt;
-      if (b.y > 10.5) b.y = -1.1;
+      if (b.y > 10.8) b.y = -1.1;
       const wx = b.x + Math.sin(this.elapsed * 1.8 + b.wobblePhase) * 0.22;
       this.dummy.position.set(wx, b.y, b.z);
       this.dummy.scale.setScalar(b.scale);
@@ -2259,7 +2484,7 @@ export class ThousandLeaksScene implements MiniGameScene {
     }
     this.bubbleInstances.instanceMatrix.needsUpdate = true;
 
-    // Pressure gauge warning lamps
+    // Pressure gauge lamps
     const isDanger = this.waterLevel > 0.68;
     const isWarn = this.waterLevel > 0.42;
     const dangerPulse = 0.75 + Math.sin(this.elapsed * 10) * 0.55;
@@ -2267,15 +2492,15 @@ export class ThousandLeaksScene implements MiniGameScene {
       if (isDanger) {
         mat.color.setHex(0xf43f5e);
         mat.emissive.setHex(0xe11d48);
-        mat.emissiveIntensity = dangerPulse * 1.4;
+        mat.emissiveIntensity = dangerPulse * 1.45;
       } else if (isWarn) {
         mat.color.setHex(0xfbbf24);
         mat.emissive.setHex(0xd97706);
-        mat.emissiveIntensity = 1.0;
+        mat.emissiveIntensity = 1.05;
       } else {
         mat.color.setHex(0x34d399);
         mat.emissive.setHex(0x10b981);
-        mat.emissiveIntensity = 0.85;
+        mat.emissiveIntensity = 0.9;
       }
     }
   }
@@ -2284,55 +2509,149 @@ export class ThousandLeaksScene implements MiniGameScene {
     const alive: SeaAttacker[] = [];
 
     for (const a of this.attackers) {
-      a.swimPhase += dt * (a.isBoss ? 8.5 : 11.0);
-      a.tailPivot.rotation.y = Math.sin(a.swimPhase) * (a.isBoss ? 0.36 : 0.46);
+      a.swimPhase += dt * (a.isBoss ? 8.5 : 11.5);
+      a.tailPivot.rotation.y = Math.sin(a.swimPhase) * (a.isBoss ? 0.38 : 0.48);
+
       if (a.clawLeft && a.clawRight) {
-        const snap = Math.sin(a.swimPhase * 0.9) * 0.28;
+        const snap = Math.sin(a.swimPhase * 1.1) * 0.35;
         a.clawLeft.rotation.y = snap;
         a.clawRight.rotation.y = -snap;
       }
 
-      if (a.state === 'approaching') {
+      if (a.state === 'circling') {
+        a.t += dt;
+        if (a.kind === 'shark') {
+          // Giant Shark circles majestically behind the glass before turning head-on!
+          a.circleAngle += dt * 1.35;
+          const cx = Math.cos(a.circleAngle) * 5.8;
+          const cz = -9.2 + Math.sin(a.circleAngle) * 2.8;
+          const cy = 1.7 + Math.sin(a.t * 2.2) * 0.35;
+          a.group.position.set(cx, cy, cz);
+          const nx = Math.cos(a.circleAngle + 0.18) * 5.8;
+          const nz = -9.2 + Math.sin(a.circleAngle + 0.18) * 2.8;
+          a.group.lookAt(nx, cy, nz);
+
+          if (a.t >= a.duration) {
+            a.state = 'approaching';
+            a.startPos.copy(a.group.position);
+            a.t = 0;
+            a.duration = 0.85; // Fast terrifying lunge!
+          }
+        } else {
+          // Swordfish brief hover & telegraph glint before torpedo dart!
+          const pulse = 0.8 + Math.sin(this.elapsed * 18) * 0.25;
+          if (a.telegraphRing) {
+            a.telegraphRing.scale.setScalar(pulse);
+          }
+          a.group.position.x = a.startPos.x + Math.sin(a.t * 5) * 0.35;
+          a.group.lookAt(a.impactPos);
+          if (a.t >= 0.72) {
+            a.state = 'approaching';
+            a.startPos.copy(a.group.position);
+            a.t = 0;
+            a.duration = 0.58; // Torpedo dash!
+          }
+        }
+        alive.push(a);
+      } else if (a.state === 'approaching') {
+        if (a.t < 0) {
+          a.t += dt;
+          alive.push(a);
+          continue;
+        }
         a.t += dt / a.duration;
-        const ease = 1 - Math.pow(1 - Math.min(1, a.t), 2.2);
+        const ease = 1 - Math.pow(1 - Math.min(1, a.t), 2.3);
         a.group.position.lerpVectors(a.startPos, a.impactPos, ease);
-        // Subtle lateral weave during swim
-        a.group.position.x += Math.sin(a.t * Math.PI * 2) * (1 - ease) * 0.6;
-        a.group.lookAt(a.impactPos);
+
+        if (a.kind === 'crab') {
+          // Crab scuttles sideways facing the glass
+          a.group.position.y += Math.abs(Math.sin(a.t * Math.PI * 6)) * 0.1;
+          a.group.lookAt(a.targetSlots[0].pos);
+        } else {
+          a.group.lookAt(a.impactPos);
+        }
+
+        // Giant Shark opens its jaws wide as it charges!
+        if (a.jawPivot) {
+          a.jawPivot.rotation.x = Math.min(0.65, ease * 0.72);
+        }
 
         if (a.t >= 1) {
+          if (a.telegraphRing) {
+            this.scene.remove(a.telegraphRing);
+            a.telegraphRing.geometry.dispose();
+            (a.telegraphRing.material as THREE.Material).dispose();
+            a.telegraphRing = undefined;
+          }
+
           a.state = 'ramming';
           a.t = 0;
-          const leak = this.createLeakAtSlot(a.targetSlot, a.kind, a.isBoss);
-          a.leakId = leak.id;
+
+          // Tear open ALL target slots for this attacker (Shark Boss tears 3–5 at once!)
+          for (const slot of a.targetSlots) {
+            const leak = this.createLeakAtSlot(slot, a.kind, a.isBoss);
+            a.leakIds.push(leak.id);
+            this.spawnBurst(slot.pos, slot.normal, a.isBoss ? 12 : 8, 'jet');
+          }
+
+          this.cameraShake = Math.max(this.cameraShake, a.isBoss ? 0.34 : 0.14);
+          this.lensSplashNonce++;
+          this.lensSplashIntensity = a.isBoss ? 0.88 : 0.44;
+          if (this.isAudioOwner) {
+            soundEngine.playGlassCrack();
+            soundEngine.playWaterSpray();
+          }
+          if (a.isBoss) {
+            this.pushCallout(
+              `HAI-RAMMSTOS! ${a.targetSlots.length} LECKS!`,
+              '#fb7185'
+            );
+          }
         }
         alive.push(a);
       } else if (a.state === 'ramming') {
-        a.t += dt * 2.6;
-        // Recoil slightly from glass impact
-        a.group.position.copy(a.impactPos).addScaledVector(a.targetSlot.normal, -Math.sin(Math.min(1, a.t) * Math.PI) * 0.55);
+        a.t += dt * 2.5;
+        const n = a.targetSlots[0].normal;
+        a.group.position
+          .copy(a.impactPos)
+          .addScaledVector(n, -Math.sin(Math.min(1, a.t) * Math.PI) * (a.isBoss ? 0.85 : 0.45));
+        if (a.jawPivot) {
+          a.jawPivot.rotation.x = Math.max(0.08, (1 - a.t) * 0.65);
+        }
         if (a.t >= 1) {
-          a.state = a.isBoss ? 'lingering' : 'retreating';
+          a.state = 'lingering';
           a.t = 0;
         }
         alive.push(a);
       } else if (a.state === 'lingering') {
         a.t += dt;
-        // Boss prowls menacingly outside its leak until plugged or timeout
-        const leakStillOpen = this.leaks.some((l) => l.id === a.leakId && !l.resolved);
-        a.group.position.x = a.impactPos.x + Math.sin(a.t * 1.9) * 0.55;
-        a.group.position.y = a.impactPos.y + Math.cos(a.t * 1.5) * 0.24;
-        a.group.lookAt(a.targetSlot.pos);
+        const stillOpen = a.leakIds.some((id) =>
+          this.leaks.some((l) => l.id === id && !l.resolved)
+        );
+        a.group.position.x = a.impactPos.x + Math.sin(a.t * 2.1) * (a.isBoss ? 0.8 : 0.35);
+        a.group.position.y = a.impactPos.y + Math.cos(a.t * 1.7) * 0.22;
+        a.group.lookAt(a.targetSlots[0].pos);
 
-        if (!leakStillOpen || a.t > 5.0) {
+        if (!stillOpen || a.t > 9.0) {
           a.state = 'retreating';
           a.t = 0;
           a.startPos.copy(a.group.position);
         }
         alive.push(a);
+      } else if (a.state === 'shocked') {
+        // Comedic shocked tumble backward when player triggers KA-PLOPP!
+        a.t += dt * 0.95;
+        a.group.position.lerpVectors(a.startPos, a.retreatPos, Math.min(1, a.t));
+        a.group.rotation.x += dt * 9.5;
+        a.group.rotation.z += dt * 7.2;
+        if (a.t >= 1) {
+          this.disposeObjectTree(a.group);
+          this.scene.remove(a.group);
+        } else {
+          alive.push(a);
+        }
       } else {
-        // Retreating back into the deep
-        a.t += dt * 0.72;
+        a.t += dt * 0.78;
         a.group.position.lerpVectors(a.startPos, a.retreatPos, Math.min(1, a.t));
         a.group.lookAt(a.retreatPos);
         if (a.t >= 1) {
@@ -2347,157 +2666,247 @@ export class ThousandLeaksScene implements MiniGameScene {
     this.attackers = alive;
   }
 
-  private updateLeaks(dt: number, points: Record<LimbKey, BodyPoint>): void {
+  private updateLeaksAndTwisterSeal(
+    dt: number,
+    body: { limbs: Record<LimbKey, BodyPoint>; torso: BodyPoint }
+  ): void {
+    const activeLeaks = this.leaks.filter((l) => !l.resolved);
+    if (activeLeaks.length === 0) {
+      this.salvoSealProgress = 0;
+      this.sealRingGroup.visible = false;
+      return;
+    }
+
     const limbKeys: LimbKey[] = ['head', 'leftHand', 'rightHand', 'leftFoot', 'rightFoot'];
-    const remaining: LeakInstance[] = [];
+    // Also synthesize mid-elbow & mid-knee points so 4-5 leak Twister holds feel super fair!
+    const extraPoints: BodyPoint[] = [
+      body.torso,
+      {
+        x: (body.limbs.leftHand.x + body.torso.x) * 0.5,
+        y: (body.limbs.leftHand.y + body.torso.y) * 0.5,
+        visible: true,
+      },
+      {
+        x: (body.limbs.rightHand.x + body.torso.x) * 0.5,
+        y: (body.limbs.rightHand.y + body.torso.y) * 0.5,
+        visible: true,
+      },
+      {
+        x: (body.limbs.leftFoot.x + body.torso.x) * 0.5,
+        y: (body.limbs.leftFoot.y + body.torso.y) * 0.5,
+        visible: true,
+      },
+      {
+        x: (body.limbs.rightFoot.x + body.torso.x) * 0.5,
+        y: (body.limbs.rightFoot.y + body.torso.y) * 0.5,
+        visible: true,
+      },
+    ];
 
-    for (const leak of this.leaks) {
-      if (leak.resolved) continue;
+    let heldCount = 0;
+
+    for (const leak of activeLeaks) {
       leak.age += dt;
-
-      // Check if ANY of the 5 body points aligns with this leak
-      let bestLimb: LimbKey | null = null;
-      let bestDist = Infinity;
-      const snapLimit = leak.isCovered
-        ? this.config.snapRadius * 1.18 // gentle magnet hysteresis once locked
+      const snapLimit = leak.isHeld
+        ? this.config.snapRadius * 1.2
         : this.config.snapRadius;
 
-      for (const key of limbKeys) {
-        const pt = points[key];
-        if (!pt.visible) continue;
-        const d = Math.hypot(pt.x - leak.slot.bx, pt.y - leak.slot.by);
-        if (d <= snapLimit && d < bestDist) {
-          bestDist = d;
-          bestLimb = key;
+      let coveredNow = leak.demoPinned;
+      let coveringLimb: LimbKey | 'torso' | null = leak.demoPinned ? 'rightHand' : null;
+
+      if (!coveredNow) {
+        for (const key of limbKeys) {
+          const pt = body.limbs[key];
+          if (!pt.visible) continue;
+          if (Math.hypot(pt.x - leak.slot.bx, pt.y - leak.slot.by) <= snapLimit) {
+            coveredNow = true;
+            coveringLimb = key;
+            break;
+          }
         }
       }
 
-      leak.isCovered = bestLimb !== null;
-      leak.coveredBy = bestLimb;
+      if (!coveredNow) {
+        for (const pt of extraPoints) {
+          if (Math.hypot(pt.x - leak.slot.bx, pt.y - leak.slot.by) <= snapLimit * 0.88) {
+            coveredNow = true;
+            coveringLimb = 'torso';
+            break;
+          }
+        }
+      }
 
-      if (leak.isCovered) {
-        leak.plugProgress = Math.min(1, leak.plugProgress + dt / this.config.plugDurationSec);
-        leak.outerRingMat.color.setHex(0x84cc16);
-        leak.plugGlowMat.opacity = 0.25 + leak.plugProgress * 0.55;
+      // Brief 0.22s grace timer so webcam micro-jitter doesn't break a multi-leak Twister hold
+      if (coveredNow) {
+        if (!leak.isHeld && this.isAudioOwner) {
+          soundEngine.playLeakPlug();
+        }
+        leak.isHeld = true;
+        leak.holdGraceTimer = 0.22;
+        leak.heldBy = coveringLimb;
+      } else if (leak.holdGraceTimer > 0) {
+        leak.holdGraceTimer = Math.max(0, leak.holdGraceTimer - dt);
+        leak.isHeld = leak.holdGraceTimer > 0;
       } else {
-        leak.plugProgress = Math.max(0, leak.plugProgress - dt * 0.55);
+        leak.isHeld = false;
+        leak.heldBy = null;
+      }
+
+      if (leak.isHeld) {
+        heldCount++;
+        // Vivid emerald green "GEHALTEN!" state + water-deflection splash ring!
+        leak.outerRingMat.color.setHex(0x22c55e);
+        leak.holdGlowMat.opacity = 0.42 + Math.sin(this.elapsed * 14 + leak.id) * 0.14;
+        leak.deflectRingMat.opacity = 0.78;
+        const deflectPulse = 1.0 + Math.sin(this.elapsed * 18 + leak.id) * 0.16;
+        leak.deflectRing.scale.setScalar(deflectPulse);
+        leak.outerRing.scale.setScalar(1.14);
+
+        // Deflected splash droplets spraying sideways instead of inward!
+        leak.sprayTimer -= dt;
+        if (leak.sprayTimer <= 0) {
+          leak.sprayTimer = 0.085;
+          this.spawnBurst(leak.slot.pos, leak.slot.normal, 2, 'deflect');
+        }
+      } else {
         leak.outerRingMat.color.setHex(leak.isBoss ? 0xf43f5e : 0x38bdf8);
-        leak.plugGlowMat.opacity = leak.plugProgress * 0.25;
-      }
+        leak.holdGlowMat.opacity = 0;
+        leak.deflectRingMat.opacity = 0;
+        const pulse = 1 + Math.sin(this.elapsed * 8 + leak.id) * 0.09;
+        leak.outerRing.scale.setScalar(pulse);
 
-      // Animate target & progress rings
-      const pulse = 1 + Math.sin(this.elapsed * 8 + leak.id) * 0.08;
-      leak.outerRing.scale.setScalar(leak.isCovered ? 1.12 : pulse);
-      leak.progressRing.scale.setScalar(Math.max(0.01, leak.plugProgress * 1.08));
-      leak.progressRing.rotation.z += dt * (leak.isCovered ? 4.5 : 1.0);
-
-      // Pressurized 3D Water Jet shooting inward when uncovered (muffled when covered!)
-      leak.sprayTimer -= dt;
-      const sprayInterval = leak.isCovered ? 0.14 : leak.isBoss ? 0.032 : 0.048;
-      if (leak.sprayTimer <= 0) {
-        leak.sprayTimer = sprayInterval;
-        this.spawnBurst(
-          leak.slot.pos,
-          leak.slot.normal,
-          leak.isCovered ? 1 : leak.isBoss ? 3 : 2,
-          false
-        );
-      }
-
-      // Plugged completely!
-      if (leak.plugProgress >= 1) {
-        leak.resolved = true;
-        this.onLeakPlugged(leak);
-        this.disposeLeakVisuals(leak);
-      } else {
-        remaining.push(leak);
+        // Full pressurized inward water jet!
+        leak.sprayTimer -= dt;
+        if (leak.sprayTimer <= 0) {
+          leak.sprayTimer = leak.isBoss ? 0.032 : 0.048;
+          this.spawnBurst(leak.slot.pos, leak.slot.normal, leak.isBoss ? 3 : 2, 'jet');
+        }
       }
     }
 
-    this.leaks = remaining;
-  }
-
-  private onLeakPlugged(leak: LeakInstance): void {
-    this.combo++;
-    this.maxCombo = Math.max(this.maxCombo, this.combo);
-    this.totalPlugged++;
-    this.waveLeaksPlugged++;
-    this.coins += leak.isBoss ? 3 : 1;
-
-    const basePts = leak.isBoss ? 350 : 150;
-    const multiplier = Math.min(4, 1 + Math.floor(this.combo / 3) * 0.5);
-    const awarded = Math.round(basePts * multiplier);
-    this.score += awarded;
-
-    // Drain water level cleanly!
-    this.waterLevel = Math.max(0.03, this.waterLevel - (leak.isBoss ? 0.17 : 0.11));
-
-    if (this.isAudioOwner) {
-      soundEngine.playLeakPlug();
+    // Automatic Twister Highlight Photo right when holding 3+ leaks simultaneously!
+    if (heldCount >= 3 && !this.twisterPhotoTakenThisSalvo && this.isAudioOwner) {
+      this.twisterPhotoTakenThisSalvo = true;
+      highlightEngine.captureMoment(
+        `${heldCount} Lecks gleichzeitig zugehalten!`,
+        'TWISTER-PROFI',
+        this.score,
+        5500,
+        '20000-leaks'
+      );
     }
 
-    this.spawnBurst(leak.slot.pos, leak.slot.normal, leak.isBoss ? 18 : 12, true, leak.isBoss);
+    // Simultaneous All-Held Pressure Seal ("KA-PLOPP!")
+    const allHeld = heldCount === activeLeaks.length;
+    if (allHeld) {
+      const sealDur =
+        activeLeaks.length === 1 ? this.config.singleSealSec : this.config.multiSealSec;
+      this.salvoSealProgress = Math.min(1, this.salvoSealProgress + dt / sealDur);
 
-    if (leak.isBoss || this.combo % 4 === 0) {
-      this.avatar.triggerCelebrate();
-    }
+      // Show charging golden central Pressure-Seal Ring
+      this.sealRingGroup.visible = true;
+      this.sealOuterRing.rotation.z += dt * 6.0;
+      const scalePulse = 0.92 + this.salvoSealProgress * 0.35;
+      this.sealOuterRing.scale.setScalar(scalePulse);
+      this.sealFillDisc.scale.setScalar(Math.max(0.02, this.salvoSealProgress));
+      this.sealFillMat.opacity = 0.28 + this.salvoSealProgress * 0.55;
 
-    if (leak.isBoss) {
-      this.pushCallout(`BOSS GESTOPPT! +${awarded}`, '#facc15');
-      if (this.isAudioOwner) {
-        highlightEngine.captureMoment(
-          leak.attackerKind === 'shark'
-            ? 'Hai-Leck abgedichtet!'
-            : 'Schwertfisch-Leck gestoppt!',
-          'TIEFSEE-HELD',
-          this.score,
-          6500,
-          '20000-leaks'
-        );
-      }
-    } else if (this.combo >= 3 && this.combo % 3 === 0) {
-      this.pushCallout(`${this.combo}x KOMBO! +${awarded}`, '#84cc16');
-      if (this.isAudioOwner) {
-        highlightEngine.captureMoment(
-          `${this.combo}x Leck-Kombo in der Glaskammer!`,
-          `${this.combo}x KOMBO`,
-          this.score,
-          7500,
-          '20000-leaks'
-        );
+      if (this.salvoSealProgress >= 1) {
+        this.triggerSalvoKaPlopp(activeLeaks);
       }
     } else {
-      this.pushCallout(`DICHT! +${awarded}`, '#38bdf8');
+      this.salvoSealProgress = Math.max(0, this.salvoSealProgress - dt * 1.6);
+      if (this.salvoSealProgress <= 0.01) {
+        this.sealRingGroup.visible = false;
+      } else {
+        this.sealFillDisc.scale.setScalar(Math.max(0.02, this.salvoSealProgress));
+      }
+    }
+  }
+
+  private triggerSalvoKaPlopp(sealedLeaks: LeakInstance[]): void {
+    const count = sealedLeaks.length;
+    const hasBoss = sealedLeaks.some((l) => l.isBoss);
+
+    this.combo += count;
+    this.maxCombo = Math.max(this.maxCombo, this.combo);
+    this.totalPlugged += count;
+    this.waveSalvosCleared++;
+    this.coins += hasBoss ? count * 2 : count;
+
+    const basePerLeak = hasBoss ? 220 : 150;
+    const twisterMult = count >= 4 ? 1.75 : count >= 2 ? 1.35 : 1.0;
+    const comboMult = Math.min(3.5, 1 + Math.floor(this.combo / 4) * 0.35);
+    const awarded = Math.round(basePerLeak * count * twisterMult * comboMult);
+    this.score += awarded;
+
+    // Dramatic water drain rush!
+    this.waterLevel = Math.max(0.03, this.waterLevel - (0.14 + count * 0.06));
+    this.salvoSealProgress = 0;
+    this.sealRingGroup.visible = false;
+
+    if (this.isAudioOwner) {
+      soundEngine.playPressureSeal();
+    }
+    this.avatar.triggerCelebrate();
+
+    // Seal all leaks in a huge golden sparkle burst!
+    const sealedIds = new Set<number>();
+    for (const leak of sealedLeaks) {
+      leak.resolved = true;
+      sealedIds.add(leak.id);
+      this.spawnBurst(leak.slot.pos, leak.slot.normal, 14, 'spark', true);
+      this.disposeLeakVisuals(leak);
+    }
+    this.leaks = this.leaks.filter((l) => !l.resolved);
+
+    // Knock outside sea creatures backward in comedic shocked tumble!
+    for (const a of this.attackers) {
+      if (
+        (a.state === 'lingering' || a.state === 'ramming') &&
+        a.leakIds.some((id) => sealedIds.has(id))
+      ) {
+        a.state = 'shocked';
+        a.t = 0;
+        a.startPos.copy(a.group.position);
+      }
+    }
+
+    if (count >= 3) {
+      this.pushCallout(`KA-PLOPP! ${count}x TWISTER! +${awarded}`, '#facc15');
+    } else if (count === 2) {
+      this.pushCallout(`KA-PLOPP! DOPPEL-DICHT! +${awarded}`, '#4ade80');
+    } else {
+      this.pushCallout(`KA-PLOPP! +${awarded}`, '#38bdf8');
     }
   }
 
   private updateWaterLevel(dt: number): void {
-    let openUnplugged = 0;
+    let openUnheld = 0;
     for (const l of this.leaks) {
-      if (!l.resolved && !l.isCovered) {
-        openUnplugged += l.isBoss ? 1.45 : 1.0;
+      if (!l.resolved && !l.isHeld) {
+        openUnheld += l.isBoss ? 1.25 : 1.0;
       }
     }
 
-    if (openUnplugged > 0) {
+    if (openUnheld > 0) {
       this.waterLevel = Math.min(
         1.0,
-        this.waterLevel + openUnplugged * this.config.waterRisePerLeak * dt
+        this.waterLevel + openUnheld * this.config.waterRisePerLeak * dt
       );
     } else {
-      // Bilge pump gently drains when all leaks are covered or closed
-      this.waterLevel = Math.max(0.03, this.waterLevel - 0.055 * dt);
+      this.waterLevel = Math.max(0.03, this.waterLevel - 0.075 * dt);
     }
 
-    // Critical flood surge check (red hit flash, ZERO center hit text)
+    // Critical flood surge -> red damage vignette (ZERO center hit text!)
     if (this.waterLevel >= 0.96) {
       this.hits++;
       this.combo = 0;
       this.hitNonce++;
-      this.hitFlash = 0.9;
+      this.hitFlash = 0.92;
       this.lensSplashNonce++;
-      this.lensSplashIntensity = 0.85;
-      this.cameraShake = 0.25;
+      this.lensSplashIntensity = 0.88;
+      this.cameraShake = 0.28;
       this.avatar.triggerHitReaction();
       if (this.isAudioOwner) {
         soundEngine.playHit();
@@ -2510,20 +2919,17 @@ export class ThousandLeaksScene implements MiniGameScene {
           return;
         }
       }
-      // Emergency bilge purge drops water back to 0.58 so player can recover
-      this.waterLevel = 0.58;
+      this.waterLevel = 0.56;
     }
 
-    // Update 3D shimmering water plane & submerged volume
     const waterY = 0.04 + this.waterLevel * 2.05;
     this.waterSurface.position.y = waterY;
     this.waterFoamRing.position.y = waterY;
     this.waterVolume.scale.y = Math.max(0.02, waterY);
     this.waterVolume.position.y = waterY * 0.5;
 
-    // Gentle wave ripples on the interior water plane
     const pos = this.waterSurfaceGeo.attributes.position as THREE.BufferAttribute;
-    const amp = 0.016 + openUnplugged * 0.012;
+    const amp = 0.016 + openUnheld * 0.012;
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i);
       const vz = pos.getZ(i);
@@ -2550,8 +2956,8 @@ export class ThousandLeaksScene implements MiniGameScene {
       const ratio = 1 - p.life / p.maxLife;
       p.mesh.scale.setScalar(Math.max(0.05, ratio));
       if (p.isSpark) {
-        p.mesh.rotation.x += dt * 6;
-        p.mesh.rotation.y += dt * 8;
+        p.mesh.rotation.x += dt * 6.5;
+        p.mesh.rotation.y += dt * 8.5;
       }
       alive.push(p);
     }
@@ -2559,18 +2965,18 @@ export class ThousandLeaksScene implements MiniGameScene {
   }
 
   private updateCamera(dt: number): void {
-    const swayX = Math.sin(this.elapsed * 0.65) * 0.06;
-    const swayY = Math.cos(this.elapsed * 0.9) * 0.035;
+    const swayX = Math.sin(this.elapsed * 0.65) * 0.055;
+    const swayY = Math.cos(this.elapsed * 0.9) * 0.032;
 
     let shakeX = 0;
     let shakeY = 0;
     if (this.cameraShake > 0) {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 1.15);
-      shakeX = (Math.random() - 0.5) * this.cameraShake * 0.35;
-      shakeY = (Math.random() - 0.5) * this.cameraShake * 0.35;
+      shakeX = (Math.random() - 0.5) * this.cameraShake * 0.36;
+      shakeY = (Math.random() - 0.5) * this.cameraShake * 0.36;
     }
 
-    this.camera.position.set(swayX + shakeX, 1.56 + swayY + shakeY, 3.32);
+    this.camera.position.set(swayX + shakeX, 1.56 + swayY + shakeY, 3.34);
     this.camera.lookAt(0, 1.18, -0.9);
   }
 
@@ -2579,7 +2985,7 @@ export class ThousandLeaksScene implements MiniGameScene {
       id: this.calloutCounter++,
       text,
       color,
-      ttl: 1.45,
+      ttl: 1.55,
     });
     if (this.callouts.length > 3) {
       this.callouts.shift();
@@ -2595,13 +3001,19 @@ export class ThousandLeaksScene implements MiniGameScene {
   }
 
   private emitHud(): void {
-    const openLeaks = this.leaks.filter((l) => !l.resolved).length;
+    const activeLeaks = this.leaks.filter((l) => !l.resolved);
+    const heldLeaks = activeLeaks.filter((l) => l.isHeld).length;
+    const openUnheld = activeLeaks.length - heldLeaks;
     const waterPct = Math.round(this.waterLevel * 100);
 
     let statusLabel = `WELLE ${this.wave}${this.difficulty === 'endless' ? '' : '/3'} • WASSER ${waterPct}%`;
     if (this.waveTransitionTimer > 0) {
       statusLabel =
-        this.wave === 3 ? 'BOSS-WELLE: HAIE & SCHWERTFISCHE!' : `WELLE ${this.wave} STARTET!`;
+        this.wave === 3 ? 'BOSS-WELLE: RIESEN-HAI!' : `WELLE ${this.wave} STARTET!`;
+    } else if (activeLeaks.length > 0 && heldLeaks === activeLeaks.length) {
+      statusLabel = `GEHALTEN! DRUCK-SIEGEL ${Math.round(this.salvoSealProgress * 100)}%`;
+    } else if (activeLeaks.length > 1 && heldLeaks > 0) {
+      statusLabel = `TWISTER: ${heldLeaks}/${activeLeaks.length} GEHALTEN!`;
     } else if (waterPct >= 70) {
       statusLabel = `ALARM! WASSERSTAND ${waterPct}%`;
     }
@@ -2609,11 +3021,10 @@ export class ThousandLeaksScene implements MiniGameScene {
     const totalWaves = 3;
     const progress =
       this.difficulty === 'endless'
-        ? Math.min(1, this.waveLeaksPlugged / Math.max(1, this.waveTargetLeaks))
+        ? Math.min(1, this.waveSalvosCleared / Math.max(1, this.waveTargetSalvos))
         : Math.min(
             1,
-            ((this.wave - 1) +
-              Math.min(1, this.waveLeaksPlugged / Math.max(1, this.waveTargetLeaks))) /
+            (this.wave - 1 + Math.min(1, this.waveSalvosCleared / Math.max(1, this.waveTargetSalvos))) /
               totalWaves
           );
 
@@ -2630,12 +3041,12 @@ export class ThousandLeaksScene implements MiniGameScene {
         this.difficulty === 'endless' ? this.endlessLives : Math.ceil(this.waveTimeRemaining),
       hits: this.hits,
       dodged: this.totalPlugged,
-      boostActive: this.combo >= 3,
+      boostActive: heldLeaks === activeLeaks.length && activeLeaks.length > 0,
       hitFlash: this.hitFlash,
       hitNonce: this.hitNonce,
       lensSplashNonce: this.lensSplashNonce,
       lensSplashIntensity: this.lensSplashIntensity,
-      lensSprayRate: Math.min(0.85, openLeaks * 0.16),
+      lensSprayRate: Math.min(0.85, openUnheld * 0.16),
       statusLabel,
       countdown: this.countdown,
       callouts: this.callouts.map(({ id, text, color }) => ({ id, text, color })),
@@ -2652,7 +3063,7 @@ export class ThousandLeaksScene implements MiniGameScene {
       soundEngine.stopMusic();
       soundEngine.playVictory();
       highlightEngine.captureMoment(
-        `Tiefsee-Mission gemeistert! (${this.totalPlugged} Lecks dicht)`,
+        `Korallen-Lagune gerettet! (${this.totalPlugged} Lecks dicht)`,
         '1000 LECKS',
         this.score,
         0,
